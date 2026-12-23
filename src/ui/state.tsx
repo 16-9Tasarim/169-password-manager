@@ -23,7 +23,7 @@ import {
 import { clearBioWrap, hasBioWrap, idbGet, idbKeys, idbSet, saveBioWrap, saveCredential, saveDeviceWrap, savePinWrap, unlockBioWrap, unlockDevice, unlockPin, wipeAccount, clearEkipRemember, saveEkipRemember, loadEkipRemember, hasEkipRemember } from "@/client/idb";
 import { createVaultJob, updateVaultJobProgress, type VaultJob, type VaultJobKind } from "@/client/bulkVault";
 import { dispatchDueNotifications } from "@/client/notifications";
-import { chooseUnlockRoute, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
+import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
 import { planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
 import { dropPhoneCaught, phoneCaughtLogins, syncPhoneAutofill } from "@/native/phoneAutofill";
 import { hasPhoneBio, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
@@ -1990,39 +1990,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // Reuse the persisted Firebase session (Google sign-in accounts have no
       // email/password credential, so auth/login can never succeed for them).
       const sessionEmail = (account?.user.email || email).trim().toLowerCase();
-      let me: { user: PublicUser } | null = null;
-      try {
-        me = await api<{ user: PublicUser }>("me", { token: sessionEmail });
-      } catch (error) {
-        const code = error instanceof ApiError ? error.code : "generic";
-        if (!isSessionMissingCode(code) && code !== "not_found") throw error;
-        me = null;
-      }
-      const route = chooseUnlockRoute({ token: account?.token, encPrivCt: account?.user.encPriv?.ct }, Boolean(me?.user?.encPriv?.ct));
-      if (route === "persisted_session" && me) {
-        const prep = await api<{ iterations: number; kdf: string; kdfSalt: string }>("auth/prepare", { body: { email: sessionEmail } });
-        if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
-        const keys = await deriveKeys(password, me.user.kdfSalt || prep.kdfSalt);
-        let privateKey: CryptoKey;
-        try {
-          privateKey = await unwrapPrivate(me.user.encPriv, keys.vault);
-        } catch {
-          throw new ApiError(401, "wrong_master");
-        }
-        await decryptAccount(me.user, sessionEmail, keys.vault, privateKey);
-        if (verifyUnlockState(findAccount(sessionEmail) || findAccount(email)) === "failed") {
-          throw new ApiError(500, "unlock_state_failed");
-        }
-        return;
-      }
-      try {
-        await openWithPassword(sessionEmail, password);
-        if (verifyUnlockState(findAccount(sessionEmail) || findAccount(email)) === "failed") {
-          throw new ApiError(500, "unlock_state_failed");
-        }
-      } catch (error) {
-        const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
-        // 100% Offline Unlock fallback: unlock self-contained local encrypted backup with PIN + Secret Key
+      // v1.2.50: shared by every unlock path that cannot reach the server (with or without a saved session).
+      const openFromOfflineBackup = async (): Promise<boolean> => {
         const localBackup = await readOfflineBackup(sessionEmail).catch(() => null);
         const localSecretKey = await readLocalSecretKey(sessionEmail).catch(() => null);
         if (localBackup && localSecretKey) {
@@ -2058,12 +2027,61 @@ export function VaultProvider({ children }: { children: ReactNode }) {
                 itemCount: offlineItems.length,
               }));
               setActive(account.accountId);
-              return;
+              return true;
             }
           } catch {
-            /* fall through to original error */
+            /* wrong password or no usable backup */
           }
         }
+        return false;
+      };
+      let me: { user: PublicUser } | null = null;
+      try {
+        me = await api<{ user: PublicUser }>("me", { token: sessionEmail });
+      } catch (error) {
+        const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
+        // v1.2.50: a saved session but no internet: open this device's encrypted backup instead of failing.
+        if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine)) {
+          if (await openFromOfflineBackup()) return;
+          throw error;
+        }
+        if (!isSessionMissingCode(code) && code !== "not_found") throw error;
+        me = null;
+      }
+      const route = chooseUnlockRoute({ token: account?.token, encPrivCt: account?.user.encPriv?.ct }, Boolean(me?.user?.encPriv?.ct));
+      if (route === "persisted_session" && me) {
+        let prep: { iterations: number; kdf: string; kdfSalt: string };
+        try {
+          prep = await api<{ iterations: number; kdf: string; kdfSalt: string }>("auth/prepare", { body: { email: sessionEmail } });
+        } catch (error) {
+          // v1.2.50: the profile came from the local cache but the server is out of reach
+          const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
+          if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine) && (await openFromOfflineBackup())) return;
+          throw error;
+        }
+        if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
+        const keys = await deriveKeys(password, me.user.kdfSalt || prep.kdfSalt);
+        let privateKey: CryptoKey;
+        try {
+          privateKey = await unwrapPrivate(me.user.encPriv, keys.vault);
+        } catch {
+          throw new ApiError(401, "wrong_master");
+        }
+        await decryptAccount(me.user, sessionEmail, keys.vault, privateKey);
+        if (verifyUnlockState(findAccount(sessionEmail) || findAccount(email)) === "failed") {
+          throw new ApiError(500, "unlock_state_failed");
+        }
+        return;
+      }
+      try {
+        await openWithPassword(sessionEmail, password);
+        if (verifyUnlockState(findAccount(sessionEmail) || findAccount(email)) === "failed") {
+          throw new ApiError(500, "unlock_state_failed");
+        }
+      } catch (error) {
+        const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
+        // 100% Offline Unlock fallback: this device's encrypted backup, opened with the master password + Secret Key
+        if (await openFromOfflineBackup()) return;
         if (isProviderMismatchCode(code)) throw new ApiError(401, "google_session_expired");
         throw error;
       }

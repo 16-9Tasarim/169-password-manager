@@ -18,6 +18,23 @@ export function isSessionMissingCode(code: string) {
   return code === "invalid_credentials" || code === "auth/invalid-credential" || code === "recover_signin" || code === "unauthenticated";
 }
 
+/** v1.2.50: the server could not be reached (no internet, timeout, Firebase down), as opposed to the server refusing.
+ *  Only these may fall back to the encrypted offline backup on this device. */
+export function isConnectivityCode(code: string, online = true) {
+  if (!online) return true;
+  return (
+    code === "unavailable" ||
+    code === "network_error" ||
+    code === "offline" ||
+    code === "timeout" ||
+    code === "deadline-exceeded" ||
+    code === "auth/network-request-failed" ||
+    code === "auth/timeout" ||
+    code === "Failed to fetch" ||
+    code.startsWith("google_step_")
+  );
+}
+
 export function isProviderMismatchCode(code: string) {
   return (
     code === "invalid_credentials" ||

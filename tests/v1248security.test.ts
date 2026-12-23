@@ -32,6 +32,18 @@ await check("1. offline backups are locked with the master password + Secret Key
   assert.ok(state.includes("await openOfflineBackupForUnlock<") && !state.includes("pin: password,"), "unlock uses the master-password path");
 });
 
+await check("1b. v1.2.50: with a saved session but no internet the unlock tries the offline backup; a real refusal does not", async () => {
+  const { isConnectivityCode } = await import("../src/client/unlockPlan");
+  for (const code of ["unavailable", "google_step_profile", "auth/network-request-failed", "Failed to fetch"]) assert.ok(isConnectivityCode(code), code);
+  for (const code of ["permission-denied", "wrong_master", "account_missing", "invalid_credentials"]) assert.ok(!isConnectivityCode(code), code);
+  assert.ok(isConnectivityCode("permission-denied", false), "the browser says it is offline");
+  const state = read("src/ui/state.tsx");
+  const meCatch = state.slice(state.indexOf('me = await api<{ user: PublicUser }>("me"'), state.indexOf("const route = chooseUnlockRoute("));
+  assert.ok(meCatch.includes("isConnectivityCode(") && meCatch.includes("await openFromOfflineBackup()"), "saved-session path falls back");
+  assert.ok(meCatch.indexOf("openFromOfflineBackup") < meCatch.indexOf("if (!isSessionMissingCode(code)"), "before the early rethrow");
+  assert.ok((state.match(/await openFromOfflineBackup\(\)/g) || []).length >= 3, "saved session, auth/prepare and password-login paths");
+});
+
 await check("2. no «1234» default PIN; 2FA backup codes come from the secure random source", () => {
   const card = read("src/ui/CryptoV2SecurityCard.tsx");
   assert.ok(!card.includes('|| "1234"'));
@@ -54,5 +66,5 @@ await check("4. desktop never writes the Secret Key as plain text", () => {
   assert.ok(!save.includes("plain: val"));
 });
 
-console.log(`\nv1.2.48 security checks: ${passed}/4 passed`);
+console.log(`\nv1.2.48 security checks: ${passed}/5 passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

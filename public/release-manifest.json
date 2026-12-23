@@ -1,19 +1,19 @@
 {
-  "version": "1.2.49",
-  "webBuildId": "v1.2.49-20261223T201917Z",
+  "version": "1.2.50",
+  "webBuildId": "v1.2.50-20261223T203706Z",
   "releaseDate": "2026-12-23",
-  "notesTr": "Güvenlik güncellemesi: internet yokken kasa artık bu bilgisayardaki şifreli yedekten ana şifrenle açılıyor; tüm şifreleri CSV olarak dışa aktarmadan önce Windows Hello ya da ana şifre soruluyor; kilit penceresindeki şifresiz açma düğmesi kaldırıldı; çevrimdışı yedekler artık ana şifrenle kilitleniyor; 2 adımlı doğrulama yedek kodları güvenli yöntemle üretiliyor; Gizli Anahtar bilgisayarda hiçbir zaman açık metin saklanmıyor.",
-  "notesEn": "Security update: without internet the vault now opens from this computer's encrypted backup with your master password; exporting all passwords to CSV now asks for Windows Hello or the master password; the password-free unlock button on the lock window is gone; offline backups are now locked with your master password; 2FA backup codes use a secure random source; the Secret Key is never stored as plain text on the computer.",
+  "notesTr": "Güvenlik güncellemesi: internet yokken kasa artık bu bilgisayardaki şifreli yedekten ana şifrenle açılıyor (oturumu açık hesaplarda da); tüm şifreleri CSV olarak dışa aktarmadan önce Windows Hello ya da ana şifre soruluyor; kilit penceresindeki şifresiz açma düğmesi kaldırıldı; çevrimdışı yedekler artık ana şifrenle kilitleniyor; 2 adımlı doğrulama yedek kodları güvenli yöntemle üretiliyor; Gizli Anahtar bilgisayarda hiçbir zaman açık metin saklanmıyor.",
+  "notesEn": "Security update: without internet the vault now opens from this computer's encrypted backup with your master password (also for signed-in accounts); exporting all passwords to CSV now asks for Windows Hello or the master password; the password-free unlock button on the lock window is gone; offline backups are now locked with your master password (also for signed-in accounts); 2FA backup codes use a secure random source; the Secret Key is never stored as plain text on the computer.",
   "windowsX64": {
     "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
-    "sha256": "700ad61c334718989af6c9315651fe7950d5d63406745ab68d4c840f89854104",
-    "size": 203858048
+    "sha256": "ed9f328d060b4f13364f5c6ab3d81c4eb9bfc7048d4d8b4e24ae5567402d8876",
+    "size": 203858085
   },
   "macArm64Zip": {
-    "version": "1.2.47",
-    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.47/169-Password-Manager-mac-arm64.zip",
-    "sha256": "b947da063d07d53cdbf33b0bb4aa4e48d7842afce4db297689383751e12d3c6c",
-    "size": 121277786,
-    "dmgSha256": "0a043f8849583af4b1a6aeae87bf4abed304b840ef631c59669f2b1c9330da1f"
+    "version": "1.2.49",
+    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.49/169-Password-Manager-mac-arm64.zip",
+    "sha256": "2d7fdd2ae14a28bf306de077842b3b277cc476e464580ff6a32e6630cfadc2ec",
+    "size": 121252827,
+    "dmgSha256": "a6d9b377830a0b4433cc6df689e5caf835873ba8492f39713609db191dc6b0e8"
   }
 }

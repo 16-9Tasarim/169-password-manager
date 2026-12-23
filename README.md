@@ -6,6 +6,8 @@ It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its ow
 
 > 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
 
+**Current version: 1.2.50** (December 2026).
+
 ---
 
 ## Why this exists
@@ -27,6 +29,13 @@ The goal was to replace a classic desktop password manager while keeping the eve
 | --- | --- |
 | **Encryption** | **Default (v1):** the master password goes through PBKDF2-SHA256 with 600,000 iterations; the result unwraps the account's RSA private key, which unwraps one AES-256-GCM key per item. **Optional Crypto v2** (`src/client/cryptoV2.ts`, turned on per account under Settings → Security): the master password *and* a 128-bit **Secret Key** that lives only on your devices go into the same KDF; the result wraps a random 256-bit VaultKey. Everything uses AES-256-GCM with a fresh 96-bit IV; only the browser's WebCrypto is used. |
 | **Server** | Stores only ciphertext and wrapped keys; it never sees plain text, the master password or the Secret Key. |
+| **Isolation** | Each personal vault stands alone. An admin cannot decrypt another person's vault. |
+| **Recovery** | Emergency Kit, plus an optional admin-approved recovery using RSA-OAEP / SHA-256 with a *pinned* admin key fingerprint (`src/client/emergencyKit.ts`). |
+| **Brute force** | 5 attempts for the PIN or master password; on desktop the counter is kept in the main process so it cannot be tampered with. |
+| **Extensions ↔ desktop** | Native Messaging, or a local bridge paired with a 6-digit code: AES-256-GCM plus HMAC, with replay and tamper protection. |
+| **Autofill site matching** | Uses the Public Suffix List, so a password saved for `alice.github.io` is never offered on `bob.github.io`. |
+| **Breach check** | Have I Been Pwned with k-anonymity: only the first 5 characters of the SHA-1 hash leave the device. |
+| **OCR (fill from a screenshot)** | Runs fully on the device (tesseract.js, LSTM). The engine and language files are served locally, never from a CDN. |
 
 ### Known trade-offs (read before you fork)
 
@@ -36,17 +45,16 @@ These are deliberate choices for an easy daily workflow. Decide for your own dep
 - **Remembered devices.** By default a vault stays open until the device restarts, and a device that was unlocked once can reopen with Windows Hello / Touch ID / PIN. Shorten the auto-lock in Settings for shared machines.
 - **Short master passwords** (4+ characters) are allowed so a PIN can be used; the KDF cost is the only protection against guessing for such passwords.
 - **Windows updates** are checked against a SHA-256 published with the release, not an Authenticode signature; sign your installer if you distribute it widely.
-| **Isolation** | Each personal vault stands alone. An admin cannot decrypt another person's vault. |
-| **Recovery** | Emergency Kit, plus an optional admin-approved recovery using RSA-OAEP / SHA-256 with a *pinned* admin key fingerprint (`src/client/emergencyKit.ts`). |
-| **Brute force** | 5 attempts for the PIN or master password; on desktop the counter is kept in the main process so it cannot be tampered with. |
-| **Extensions ↔ desktop** | Native Messaging, or a local bridge paired with a 6-digit code: AES-256-GCM plus HMAC, with replay and tamper protection. |
-| **Autofill site matching** | Uses the Public Suffix List, so a password saved for `alice.github.io` is never offered on `bob.github.io`. |
-| **Breach check** | Have I Been Pwned with k-anonymity: only the first 5 characters of the SHA-1 hash leave the device. |
-| **OCR (fill from a screenshot)** | Runs fully on the device (tesseract.js, LSTM). The engine and language files are served locally, never from a CDN. |
 
 Publishing this code does not weaken anyone's vault. The security comes from the user's own keys, not from secret code. The Firebase web config in a client is public by design; access is enforced by `firestore.rules`.
 
 Found a vulnerability? See [SECURITY.md](SECURITY.md).
+
+## Recent changes
+
+- **1.2.50:** when you are signed in but there is no internet, the vault opens from this device's encrypted backup. The backup is never used when the server refuses the sign-in.
+- **1.2.49:** security release. Offline backups are locked with the master password and the Secret Key, CSV export asks the owner to confirm, the Secret Key is never stored as plain text on desktop, and 2FA backup codes use a secure random source.
+- **1.2.47:** first open-source release.
 
 ## Repository map
 

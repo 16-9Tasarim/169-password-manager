@@ -1,0 +1,582 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (169 Password Manager v1.2.0)
+// ===============================================================
+//
+// /vaultUsers/{uid}
+//   uid, email, cryptoVersion (2), kdf, kdfIterations, kdfSalt, recSalt,
+//   wrappedVaultKey {iv, ct}, wrappedVaultKeyRecovery {iv, ct},
+//   adminRecoveryWrap (optional), encPrivV2 {iv, ct}, publicKey,
+//   emailRecoveryEnabled, updatedAt
+//   (NEVER contains secretKey or plaintext vaultKey)
+// /vaultUsers/{uid}/items/{itemId}
+//   v (2), rev, wrappedItemKey {iv, ct}, iv, ct, deletedAt, updatedAt
+// /vaultUsers/{uid}/snapshots/{snapshotId}
+//   iv, ct (<=700KB), label, itemCount, createdAt (immutable: update/delete false)
+// /vaultUsers/{uid}/recoveryTransfers/{transferId}
+//   iv, ct, salt, uid, aad, createdBy, expiresAt, expiresAtTs (max 15m TTL)
+// /users/{email} (v1 legacy — verified owner only)
+// /publicKeys/{email}, /allowlist/{email}, /officeMembers/{email},
+// /officeVault/{itemId}, /sharedItems/{itemId}, /shares/{shareId}
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 3
+        && request.auth.token.email.size() < 120;
+    }
+
+    // v1.2.6: a Google identity proves ownership of the e-mail address. Linking the password
+    // provider during Google vault creation can leave email_verified == false on the Firebase
+    // account, which locked Google users (e.g. office accounts) out of creating their vault.
+    function googleIdentity() {
+      return request.auth.token.firebase is map
+        && (
+          request.auth.token.firebase.sign_in_provider == 'google.com'
+          || (
+            request.auth.token.firebase.identities is map
+            && 'google.com' in request.auth.token.firebase.identities
+          )
+        );
+    }
+
+    function verifiedEmail() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && (request.auth.token.email_verified == true || googleIdentity());
+    }
+
+    function email() {
+      return request.auth.token.email.lower();
+    }
+
+    function preseeded() {
+      return email() in [
+        "owner@example.com",
+        "office1@example.com",
+        "office2@example.com",
+        "member@example.com"
+      ];
+    }
+
+    function allowlisted() {
+      return exists(/databases/$(database)/documents/allowlist/$(email()))
+        && get(/databases/$(database)/documents/allowlist/$(email())).data.disabled != true;
+    }
+
+    // All private access requires verified email + allowlist membership.
+    function allowed() {
+      return signedIn() && verifiedEmail() && (preseeded() || allowlisted());
+    }
+
+    // The three fixed owners: always admins, cannot be demoted, and the only ones who may make or unmake admins.
+    function ownerAdmin() {
+      return allowed() && email() in [
+        "owner@example.com",
+        "office1@example.com",
+        "office2@example.com"
+      ];
+    }
+
+    function isOwnerEmail(e) {
+      return e in ["owner@example.com", "office1@example.com", "office2@example.com"];
+    }
+
+    // v1.2.46: an owner may make a member an admin (allowlist role "admin"). Such an admin manages members, invites
+    // and beta requests, but never roles, never another admin's entry, and never opens anyone's vault.
+    function allowlistAdmin() {
+      return ownerAdmin() || (allowed() && allowlisted()
+        && get(/databases/$(database)/documents/allowlist/$(email())).data.role == "admin");
+    }
+
+    function officeAdmin() {
+      return allowed() && email() in [
+        "office1@example.com",
+        "office2@example.com"
+      ];
+    }
+
+    function officeMember() {
+      return officeAdmin()
+        || (allowed()
+          && exists(/databases/$(database)/documents/officeMembers/$(email()))
+          && get(/databases/$(database)/documents/officeMembers/$(email())).data.authorized == true);
+    }
+
+    // v1.2.37: hesap silme yalnız son 10 dakikada gerçekten giriş yapılmışsa (çalınan oturum geçmişi silemez).
+    function recentLogin() {
+      return request.auth != null
+        && request.auth.token.auth_time is int
+        && request.auth.token.auth_time * 1000 > request.time.toMillis() - 600000;
+    }
+
+    function owner(userEmail) {
+      return allowed() && email() == userEmail;
+    }
+
+    function uidOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && allowed();
+    }
+
+    function validBox(box) {
+      return box is map
+        && box.keys().hasOnly(["iv", "ct"])
+        && box.iv is string && box.iv.size() > 8 && box.iv.size() < 64
+        && box.ct is string && box.ct.size() > 8 && box.ct.size() < 20000;
+    }
+
+    function validUser(data, userEmail) {
+      return data.keys().hasOnly([
+          "email", "publicKey", "encPriv", "recPriv", "kdfSalt", "displayLabel",
+          "avatarColor", "alternateEmail", "role", "accountKind", "disabled",
+          "plan", "recoveryVerifierHash", "secretKeyVersion", "updatedAt"
+        ])
+        && !("secretKey" in data)
+        && !("vaultKey" in data)
+        && (!("secretKeyVersion" in data) || (data.secretKeyVersion is int && data.secretKeyVersion >= 1 && data.secretKeyVersion <= 10))
+        && data.email == userEmail
+        && data.publicKey is string && data.publicKey.size() > 80 && data.publicKey.size() < 4000
+        && validBox(data.encPriv)
+        && validBox(data.recPriv)
+        && data.kdfSalt is string && data.kdfSalt.size() >= 16 && data.kdfSalt.size() <= 128
+        && data.displayLabel is string && data.displayLabel.size() <= 40
+        && data.avatarColor is string && data.avatarColor.size() <= 24
+        && data.alternateEmail is string && data.alternateEmail.size() <= 120
+        && data.role in ["admin", "member"]
+        && data.accountKind in ["personal", "office"]
+        && data.disabled is bool
+        && data.plan is string && data.plan.size() <= 16
+        && data.recoveryVerifierHash is string && data.recoveryVerifierHash.size() <= 128
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function validItem(data) {
+      return data.keys().hasOnly([
+          "iv", "ct", "wraps", "acl", "expiresOn", "createdBy", "updatedBy",
+          "revision", "deletedAt", "createdAt", "updatedAt", "teamId",
+          "ownerEmail", "readers", "v"
+        ])
+        && (!("v" in data) || (data.v is int && data.v >= 1 && data.v <= 10))
+        && data.iv is string && data.iv.size() > 8 && data.iv.size() < 64
+        && data.ct is string && data.ct.size() > 8 && data.ct.size() < 400000
+        && data.wraps is map && data.wraps.size() > 0 && data.wraps.size() <= 40
+        && data.acl is list && data.acl.size() <= 40
+        && data.createdBy is string && data.createdBy.size() <= 120
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.revision is int && data.revision >= 1 && data.revision < 1000000
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && (data.expiresOn == null || (data.expiresOn is string && data.expiresOn.size() <= 10))
+        && (data.deletedAt == null || (data.deletedAt is string && data.deletedAt.size() <= 40))
+        && (data.teamId == null || (data.teamId is string && data.teamId.size() <= 80))
+        && (!("ownerEmail" in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 120))
+        && (!("readers" in data) || (data.readers is list && data.readers.size() <= 40));
+    }
+
+    function validBlob(data) {
+      return data.keys().hasOnly(["iv", "ct"])
+        && data.iv is string && data.iv.size() > 8 && data.iv.size() < 64
+        && data.ct is string && data.ct.size() > 8 && data.ct.size() < 400000;
+    }
+
+    function validSnapshot(data) {
+      return data.keys().hasOnly(["iv", "ct", "label", "itemCount", "createdAt"])
+        && data.iv is string && data.iv.size() > 8 && data.iv.size() < 64
+        && data.ct is string && data.ct.size() > 8 && data.ct.size() <= 700000
+        && data.label is string && data.label.size() > 0 && data.label.size() <= 80
+        && data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 10000
+        && data.createdAt is string && data.createdAt.size() > 8 && data.createdAt.size() <= 40;
+    }
+
+    function validPublicKey(data, userEmail) {
+      return data.keys().hasOnly(["email", "publicKey"])
+        && data.email == userEmail
+        && data.publicKey is string && data.publicKey.size() > 80 && data.publicKey.size() < 4000;
+    }
+
+    function validAllow(data, memberEmail) {
+      return data.keys().hasOnly(["email", "role", "accountKind", "disabled", "office", "invite"])
+        && data.email == memberEmail
+        && data.role in ["admin", "member"]
+        && data.accountKind in ["personal", "office"]
+        && data.disabled is bool
+        && data.office is bool;
+    }
+
+    function validOfficeMember(data, memberEmail) {
+      return data.keys().hasOnly(["email", "authorized"])
+        && data.email == memberEmail
+        && data.authorized is bool;
+    }
+
+    // v1.2.18: devices of an account + a 14-day security log (only the owner reads / writes; no secrets, only device
+    // name, kind, time and event type). Old events are deleted by the client; the server never needs them.
+    function shortStr(v, max) {
+      return v is string && v.size() <= max;
+    }
+    function validDevice(data) {
+      return data.keys().hasOnly(["kind", "name", "browser", "os", "conn", "firstSeen", "lastSeen", "public", "revoked", "revokedAt"])
+        && data.kind in ["desktop", "web", "pwa", "extension", "mobile"]
+        && shortStr(data.name, 80) && data.name.size() > 0
+        && shortStr(data.browser, 40) && shortStr(data.os, 40) && shortStr(data.conn, 20)
+        && shortStr(data.firstSeen, 40) && shortStr(data.lastSeen, 40)
+        && data.public is bool && data.revoked is bool
+        && (!("revokedAt" in data) || shortStr(data.revokedAt, 40));
+    }
+    function validEvent(data) {
+      return data.keys().hasOnly(["type", "device", "deviceId", "detail", "at", "atTs"])
+        && data.type is string && data.type.size() > 0 && data.type.size() <= 40
+        && shortStr(data.device, 80) && shortStr(data.deviceId, 64) && shortStr(data.detail, 120)
+        && shortStr(data.at, 40) && data.atTs is timestamp;
+    }
+
+    function validAudit(data) {
+      return data.keys().hasOnly(["action", "target", "at"])
+        && data.action is string && data.action.size() > 0 && data.action.size() <= 40
+        && data.target is string && data.target.size() <= 120
+        && data.at is string && data.at.size() <= 40;
+    }
+
+    function verifiedOwner(userEmail) {
+      return allowed() && email() == userEmail;
+    }
+
+    function validEmailRecovery(data) {
+      return data.keys().hasOnly(["encPrivForEmailRecovery", "recoveryKeyB64", "updatedAt"])
+        && validBox(data.encPrivForEmailRecovery)
+        && data.recoveryKeyB64 is string && data.recoveryKeyB64.size() >= 40 && data.recoveryKeyB64.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40;
+    }
+
+    function validAdminRecoveryWrap(wrap) {
+      return wrap == null || (
+        wrap is map
+        && wrap.keys().hasOnly(["wrappedKeyB64", "adminFingerprint", "algorithm", "createdAt"])
+        && wrap.wrappedKeyB64 is string && wrap.wrappedKeyB64.size() > 64 && wrap.wrappedKeyB64.size() < 2048
+        && wrap.adminFingerprint is string && wrap.adminFingerprint.size() >= 64 && wrap.adminFingerprint.size() <= 96
+        && wrap.algorithm == "RSA-OAEP-SHA256"
+        && wrap.createdAt is string && wrap.createdAt.size() <= 40
+      );
+    }
+
+    function validVaultUserV2(data, uid) {
+      return data.keys().hasOnly([
+          "uid", "email", "cryptoVersion", "kdf", "kdfIterations", "kdfSalt", "recSalt",
+          "wrappedVaultKey", "wrappedVaultKeyRecovery", "adminRecoveryWrap",
+          "encPrivV2", "publicKey", "emailRecoveryEnabled", "updatedAt"
+        ])
+        && !("secretKey" in data)
+        && !("vaultKey" in data)
+        && data.uid == uid
+        && data.email is string && data.email == email()
+        && data.cryptoVersion == 2
+        && data.kdf == "pbkdf2-sha256"
+        && data.kdfIterations == 600000
+        && data.kdfSalt is string && data.kdfSalt.size() >= 16 && data.kdfSalt.size() <= 128
+        && data.recSalt is string && data.recSalt.size() >= 16 && data.recSalt.size() <= 128
+        && validBox(data.wrappedVaultKey)
+        && validBox(data.wrappedVaultKeyRecovery)
+        && (!("adminRecoveryWrap" in data) || validAdminRecoveryWrap(data.adminRecoveryWrap))
+        && validBox(data.encPrivV2)
+        && data.publicKey is string && data.publicKey.size() > 80 && data.publicKey.size() < 4000
+        && data.emailRecoveryEnabled is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function validRecoveryTransfer(data, targetUid) {
+      return data.keys().hasOnly([
+          "iv", "ct", "salt", "uid", "aad", "createdBy", "expiresAt", "expiresAtTs"
+        ])
+        && !("secretKey" in data)
+        && !("vaultKey" in data)
+        && data.uid == targetUid
+        && data.iv is string && data.iv.size() > 8 && data.iv.size() < 64
+        && data.ct is string && data.ct.size() > 8 && data.ct.size() < 4096
+        && data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 128
+        && data.aad is string && data.aad.size() > 8 && data.aad.size() <= 160
+        && data.createdBy is string && data.createdBy == email()
+        && data.expiresAt is string && data.expiresAt.size() <= 40
+        && data.expiresAtTs is timestamp
+        && data.expiresAtTs > request.time
+        && data.expiresAtTs <= request.time + duration.value(15, 'm');
+    }
+
+    match /vaultUsers/{uid} {
+      allow get: if uidOwner(uid);
+      allow list: if false;
+      allow create, update: if uidOwner(uid)
+        && validVaultUserV2(request.resource.data, uid);
+      allow delete: if uidOwner(uid) && recentLogin() && !exists(/databases/$(database)/documents/users/$(email()));
+
+      match /items/{itemId} {
+        allow read: if uidOwner(uid);
+        allow create, update: if uidOwner(uid)
+          && request.resource.data.keys().hasOnly(["v", "rev", "wrappedItemKey", "iv", "ct", "deletedAt", "updatedAt"])
+          && request.resource.data.v == 2
+          && request.resource.data.rev is int && request.resource.data.rev >= 1 && request.resource.data.rev < 1000000
+          && validBox(request.resource.data.wrappedItemKey)
+          && request.resource.data.iv is string && request.resource.data.iv.size() > 8 && request.resource.data.iv.size() < 64
+          && request.resource.data.ct is string && request.resource.data.ct.size() > 8 && request.resource.data.ct.size() < 400000
+          && (request.resource.data.deletedAt == null || (request.resource.data.deletedAt is string && request.resource.data.deletedAt.size() <= 40))
+          && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 40;
+        allow delete: if uidOwner(uid);
+      }
+
+      match /snapshots/{snapshotId} {
+        allow read: if uidOwner(uid);
+        allow create: if uidOwner(uid) && validSnapshot(request.resource.data);
+        allow update, delete: if false;
+      }
+
+      match /recoveryTransfers/{transferId} {
+        allow get: if uidOwner(uid) && request.time < resource.data.expiresAtTs;
+        allow list: if false;
+        allow create: if ownerAdmin() && validRecoveryTransfer(request.resource.data, uid); // pinned admin key: owners only
+        allow update: if false;
+        allow delete: if uidOwner(uid) || ownerAdmin();
+      }
+    }
+
+    match /users/{userEmail} {
+      allow get: if owner(userEmail);
+      allow list: if false;
+      allow create: if owner(userEmail)
+        && validUser(request.resource.data, userEmail)
+        && request.resource.data.disabled == false
+        && request.resource.data.role == (ownerAdmin() ? "admin" : "member") // a promoted admin's rights come from the allowlist
+        && request.resource.data.accountKind == (officeMember() ? "office" : "personal");
+      allow update: if owner(userEmail)
+        && validUser(request.resource.data, userEmail)
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.disabled == resource.data.disabled
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.accountKind == resource.data.accountKind;
+      allow delete: if owner(userEmail) && recentLogin();
+
+      match /items/{itemId} {
+        allow read: if owner(userEmail);
+        allow create, update: if owner(userEmail) && validItem(request.resource.data);
+        allow delete: if owner(userEmail);
+      }
+
+      match /blobs/{kind} {
+        allow read: if owner(userEmail);
+        allow create, update: if owner(userEmail) && kind.size() <= 32 && validBlob(request.resource.data);
+        allow delete: if owner(userEmail);
+      }
+
+      match /audit/{eventId} {
+        allow read: if owner(userEmail);
+        allow create: if owner(userEmail) && validAudit(request.resource.data);
+        allow update: if false;
+        allow delete: if owner(userEmail) && recentLogin() && !exists(/databases/$(database)/documents/users/$(userEmail));
+      }
+
+      match /devices/{deviceId} {
+        allow read, delete: if owner(userEmail);
+        allow create, update: if owner(userEmail) && deviceId.size() <= 64 && validDevice(request.resource.data);
+      }
+
+      match /events/{eventId} {
+        allow read, delete: if owner(userEmail);
+        allow create: if owner(userEmail) && validEvent(request.resource.data);
+        allow update: if false;
+      }
+
+      match /snapshots/{snapshotId} {
+        allow read: if owner(userEmail);
+        allow create: if owner(userEmail) && validSnapshot(request.resource.data);
+        allow update: if false;
+        allow delete: if owner(userEmail) && recentLogin() && !exists(/databases/$(database)/documents/users/$(userEmail));
+      }
+
+      match /private/{docId} {
+        allow read: if verifiedOwner(userEmail) && docId == "recovery";
+        allow create, update: if verifiedOwner(userEmail) && docId == "recovery" && validEmailRecovery(request.resource.data);
+        allow delete: if verifiedOwner(userEmail) && docId == "recovery";
+      }
+    }
+
+    match /publicKeys/{userEmail} {
+      allow get: if allowed();
+      allow list: if allowed();
+      allow create, update: if owner(userEmail) && validPublicKey(request.resource.data, userEmail);
+      allow delete: if owner(userEmail);
+    }
+
+    // v1.2.17: one-time invite codes. The document id is SHA-256 of a random 10-character code, so it cannot
+    // be guessed; only admins can list them. A signed-in Google user who knows a code may mark it used — once,
+    // before it expires, only for their own e-mail — in the same batch that adds them to the allowlist.
+    function validInvite(data) {
+      return data.keys().hasOnly(["note", "createdBy", "createdAt", "expiresAt", "used"])
+        && data.note is string && data.note.size() <= 60
+        && data.createdBy == email()
+        && data.createdAt == request.time
+        && data.expiresAt is timestamp
+        && data.expiresAt <= request.time + duration.value(31, "d")
+        && data.used == false;
+    }
+
+    function inviteRedeem(inviteId) {
+      return signedIn() && verifiedEmail() && !preseeded()
+        && resource.data.used == false
+        && resource.data.expiresAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["used", "usedBy", "usedAt"])
+        && request.resource.data.used == true
+        && request.resource.data.usedBy == email()
+        && request.resource.data.usedAt == request.time
+        && existsAfter(/databases/$(database)/documents/allowlist/$(email()))
+        && getAfter(/databases/$(database)/documents/allowlist/$(email())).data.invite == inviteId;
+    }
+
+    function inviteAllow(data, memberEmail) {
+      return signedIn() && verifiedEmail() && !preseeded()
+        && memberEmail == email()
+        && data.keys().hasOnly(["email", "role", "accountKind", "disabled", "office", "invite"])
+        && data.email == memberEmail
+        && data.role == "member"
+        && data.accountKind == "personal"
+        && data.disabled == false
+        && data.office == false
+        && data.invite is string
+        && exists(/databases/$(database)/documents/invites/$(data.invite))
+        && get(/databases/$(database)/documents/invites/$(data.invite)).data.used == false
+        && get(/databases/$(database)/documents/invites/$(data.invite)).data.expiresAt > request.time
+        && getAfter(/databases/$(database)/documents/invites/$(data.invite)).data.used == true
+        && getAfter(/databases/$(database)/documents/invites/$(data.invite)).data.usedBy == email();
+    }
+
+    match /invites/{inviteId} {
+      allow get: if allowlistAdmin() || (signedIn() && verifiedEmail());
+      allow list: if allowlistAdmin();
+      allow create: if allowlistAdmin() && validInvite(request.resource.data);
+      allow update: if inviteRedeem(inviteId);
+      allow delete: if allowlistAdmin();
+    }
+
+    // v1.2.45: «no invite code — apply for the beta». Anyone may leave ONE request per address (create only: no
+    // reads, no edits, no second request while one waits), with any e-mail provider and without signing in. It opens
+    // nothing: an admin approves by sending a one-time invite code to that address, which still has to be verified.
+    // No vault data, no secrets: name 2–60, note ≤ 300 characters; the id is the lower-case address.
+    function validAccessRequest(data, reqEmail) {
+      return data.keys().hasOnly(["email", "name", "note", "platform", "createdAt"])
+        && data.email == reqEmail
+        && reqEmail.size() >= 6 && reqEmail.size() <= 100
+        && reqEmail.matches('^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.note is string && data.note.size() <= 300
+        && data.platform in ["web", "desktop", "phone"]
+        && data.createdAt == request.time;
+    }
+
+    // v1.2.45: at most 30 beta requests a day for everyone together (UTC day number as id). The counter only moves
+    // by one, only together with a new request whose address it names, so it cannot be raised or reset alone.
+    function accessDay() { return string(int(request.time.toMillis() / 86400000)); }
+    function accessMetaPath() { return /databases/$(database)/documents/accessMeta/$(accessDay()); }
+    function accessCounted(reqEmail) {
+      return getAfter(accessMetaPath()).data.last == reqEmail
+        && ((!exists(accessMetaPath()) && getAfter(accessMetaPath()).data.count == 1)
+          || (exists(accessMetaPath()) && getAfter(accessMetaPath()).data.count == get(accessMetaPath()).data.count + 1));
+    }
+    match /accessMeta/{day} {
+      allow get: if allowlistAdmin(); // names the last applicant: admins only (the form never reads it)
+      allow create: if day == accessDay()
+        && request.resource.data.keys().hasOnly(["count", "last"])
+        && request.resource.data.count == 1
+        && request.resource.data.last is string
+        && existsAfter(/databases/$(database)/documents/accessRequests/$(request.resource.data.last))
+        && !exists(/databases/$(database)/documents/accessRequests/$(request.resource.data.last));
+      allow update: if day == accessDay()
+        && request.resource.data.keys().hasOnly(["count", "last"])
+        && request.resource.data.count == resource.data.count + 1
+        && request.resource.data.count <= 30
+        && request.resource.data.last is string
+        && existsAfter(/databases/$(database)/documents/accessRequests/$(request.resource.data.last))
+        && !exists(/databases/$(database)/documents/accessRequests/$(request.resource.data.last));
+    }
+    match /accessRequests/{reqEmail} {
+      allow get: if allowlistAdmin() || (signedIn() && verifiedEmail() && email() == reqEmail);
+      allow list: if allowlistAdmin();
+      // New form (any e-mail, no sign-in): only together with the day's counter raised by one (accessMeta below).
+      // Old phone/Mac builds (1.2.45 with the Google step) still send the same fields while signed in: kept valid.
+      allow create: if validAccessRequest(request.resource.data, reqEmail)
+        && (accessCounted(reqEmail)
+          || (signedIn() && verifiedEmail() && !preseeded() && email() == reqEmail
+            && !exists(/databases/$(database)/documents/allowlist/$(reqEmail))));
+      allow delete: if allowlistAdmin();
+    }
+
+    match /allowlist/{memberEmail} {
+      allow get: if allowed() && (email() == memberEmail || allowlistAdmin());
+      allow list: if allowlistAdmin();
+      allow create: if allowlistAdmin() && validAllow(request.resource.data, memberEmail)
+        && (ownerAdmin() || (request.resource.data.role == "member" && !isOwnerEmail(memberEmail)));
+      allow update: if allowlistAdmin() && validAllow(request.resource.data, memberEmail)
+        && (ownerAdmin() || (request.resource.data.role == "member" && resource.data.role == "member" && !isOwnerEmail(memberEmail)));
+      // v1.2.17: self-service entry with a one-time invite code (see /invites). Never for an existing entry
+      // (create only), so a disabled member cannot re-enable themselves with a new code.
+      allow create: if inviteAllow(request.resource.data, memberEmail);
+      allow delete: if allowlistAdmin() && (ownerAdmin() || (resource.data.role != "admin" && !isOwnerEmail(memberEmail)));
+    }
+
+    match /officeMembers/{memberEmail} {
+      allow get: if allowed() && (email() == memberEmail || officeAdmin() || allowlistAdmin());
+      allow list: if officeAdmin() || allowlistAdmin();
+      allow create, update: if officeAdmin() && validOfficeMember(request.resource.data, memberEmail);
+      allow delete: if officeAdmin();
+    }
+
+    match /officeVault/{itemId} {
+      allow read: if officeMember();
+      allow create, update: if officeMember() && validItem(request.resource.data);
+      allow delete: if officeMember();
+    }
+
+    match /sharedItems/{itemId} {
+      allow read: if allowed() && (resource.data.ownerEmail == email() || email() in resource.data.readers);
+      allow create: if allowed()
+        && validItem(request.resource.data)
+        && request.resource.data.ownerEmail == email()
+        && email() in request.resource.data.readers;
+      allow update: if allowed()
+        && resource.data.ownerEmail == email()
+        && validItem(request.resource.data)
+        && request.resource.data.ownerEmail == email();
+      allow delete: if allowed() && resource.data.ownerEmail == email();
+    }
+
+    match /shares/{shareId} {
+      allow get: if !("expiresAtTs" in resource.data) || request.time < resource.data.expiresAtTs;
+      allow list: if false;
+      allow create: if allowed()
+        && request.resource.data.keys().hasOnly(["ciphertext", "iv", "expiresAt", "expiresAtTs", "maxViews", "views", "createdBy", "createdAt"])
+        && request.resource.data.ciphertext is string && request.resource.data.ciphertext.size() > 8 && request.resource.data.ciphertext.size() <= 200000
+        && request.resource.data.iv is string && request.resource.data.iv.size() > 8 && request.resource.data.iv.size() < 64
+        && request.resource.data.expiresAt is string && request.resource.data.expiresAt.size() <= 40
+        && request.resource.data.expiresAtTs is timestamp
+        && request.resource.data.expiresAtTs > request.time
+        && request.resource.data.expiresAtTs <= request.time + duration.value(30, 'd')
+        && request.resource.data.maxViews is int
+        && request.resource.data.maxViews >= 1
+        && request.resource.data.maxViews <= 100
+        && request.resource.data.views == 0
+        && request.resource.data.createdBy == email()
+        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 40;
+      allow update: if resource.data.views < resource.data.maxViews
+        && (!("expiresAtTs" in resource.data) || request.time < resource.data.expiresAtTs)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["views"])
+        && request.resource.data.views == resource.data.views + 1;
+      allow delete: if (allowed() && resource.data.createdBy == email())
+        || (resource.data.views + 1 >= resource.data.maxViews);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

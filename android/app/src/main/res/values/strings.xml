@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">169 PM</string>
+    <string name="title_activity_main">169 PM</string>
+    <string name="autofill_label">169 Password Manager</string>
+    <string name="package_name">com.onaltiyadokuz.passwordmanager</string>
+    <string name="custom_url_scheme">com.onaltiyadokuz.passwordmanager</string>
+</resources>

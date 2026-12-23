@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "169 Password Manager",
+  "version": "1.2.47",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt+RdCbtGrWttHK0xAYvVTMAnMfS5keeVcesbQ73oCjazfH3LCG3n3768mcBPKyIw57iHov215XCI/NcWkImsA7V31o+dxCZbP0O105Qpe3rgqlIrXt1XhiKUnBh0TA7cgpuq4ryHGMGjOJPjKwIL9r+15f252ttRlXErS7Jx+kinHBPDYz6mtMcdoU39icGNstsB+YBWc5tjEAABeUaF2OMtV4iIqOFbCv4yWimtNr8xI0WZK+3sqZ3xjwpb4swV4MftcRk0j5wy1H+Efo+N2AwfapSIFJ/oUT9aFD6J+7IeUcEgWwo/1s9s/dqY595wtfFtDjaHS7QiLPYaPbpTtwIDAQAB",
+  "description": "Zero-knowledge multi-account autofill for 169 Password Manager.",
+  "minimum_chrome_version": "102",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "169 Password Manager",
+    "default_icon": {
+      "16": "icons/icon-locked-16.png",
+      "32": "icons/icon-locked-32.png",
+      "48": "icons/icon-locked-48.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms",
+    "idle",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://your-firebase-project.web.app/*",
+    "https://*/*",
+    "http://*/*",
+    "http://localhost/*",
+    "http://localhost:*/*",
+    "http://127.0.0.1/*",
+    "http://127.0.0.1:*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://your-firebase-project.web.app/*",
+        "https://*/*",
+        "http://*/*",
+        "http://localhost/*",
+        "http://localhost:*/*",
+        "http://127.0.0.1/*",
+        "http://127.0.0.1:*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

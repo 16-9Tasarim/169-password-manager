@@ -1,0 +1,13 @@
+169 Password Manager
+Copyright (c) 2026 Onaltıyadokuz Stüdyo (16:9 Studio)
+
+This product was originally designed and developed by Onaltıyadokuz Stüdyo.
+If you redistribute or build on it, please keep this NOTICE file and credit
+the original project.
+
+Third-party components keep their own licences, including:
+- Public Suffix List data (src/client/publicSuffixes.ts, extensions/*/siteMatch.js,
+  Android/iOS PublicSuffixes): Mozilla Public License 2.0, https://publicsuffix.org
+- tesseract.js and its language data (copied to public/ocr at build time): Apache License 2.0
+- Next.js, React, Firebase JS SDK, Electron, Capacitor and the other npm
+  dependencies listed in package.json: see each package's licence.

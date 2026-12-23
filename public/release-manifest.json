@@ -1,0 +1,19 @@
+{
+  "version": "1.2.47",
+  "webBuildId": "v1.2.47-20261223T180144Z",
+  "releaseDate": "2026-12-23",
+  "notesTr": "Tarayıcı eklentileri ve otomatik doldurma «Sitenin tamamı» kayıtlarında siteyi telefondaki gibi tanıyor (github.io gibi ortak adreslerde başkasının sitesine şifre önerilmez). Yönetim'de bir üyeyi yönetici yapabilir ya da yeniden üyeliğe alabilirsin. Davet kodu olmayanlar giriş ekranından her e-postayla beta için başvurabiliyor; başvurular Yönetim'de onaylanıyor. Kilit penceresi daha derli toplu. Yeni adres: pm.example.com (eski adres de çalışmaya devam ediyor). Davet koduyla her e-posta adresiyle (iCloud, Outlook/Hotmail, Yahoo…) kayıt: doğrulama bağlantısı gelir, tıklayınca kasa oluşur; Google hızlı seçenek olarak kalır. Sol menü artık kayıt sayısına göre sıralanıyor (kaydı olmayanlar A'dan Z'ye). Kilit simgesiyle menüyü açıp sürükleyerek kendi sıranı kurabilir, gözle gizleyebilirsin; sıran tüm cihazlarında aynı görünür.",
+  "notesEn": "Browser extensions and autofill recognise sites like the phone app for «Entire site» records (no password offered to someone else's site on shared hosts such as github.io). Under Admin you can make a member an admin, or a member again. People without an invite code can apply for the beta from the sign-in screen with any e-mail; admins approve requests under Admin. A tidier lock window. New address: pm.example.com (the old address keeps working). Invite sign-up with any e-mail (iCloud, Outlook/Hotmail, Yahoo…): a verification link arrives, the vault is created once it is clicked; Google stays as the quick option. The side menu is now ordered by record count (empty types A to Z). Unlock it with the lock icon to drag your own order or hide entries; it follows you to every device.",
+  "windowsX64": {
+    "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
+    "sha256": "8bf54d30c033f2db37fd73aa36c8a110c1c55d5035ae53d3042705381fce52ab",
+    "size": 203758815
+  },
+  "macArm64Zip": {
+    "version": "1.2.47",
+    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.47/169-Password-Manager-mac-arm64.zip",
+    "sha256": "b947da063d07d53cdbf33b0bb4aa4e48d7842afce4db297689383751e12d3c6c",
+    "size": 121277786,
+    "dmgSha256": "0a043f8849583af4b1a6aeae87bf4abed304b840ef631c59669f2b1c9330da1f"
+  }
+}

@@ -1,0 +1,247 @@
+import { phoneBioRemove } from "@/native/phoneBio";
+
+const DB = "pm169";
+
+type Remember = {
+  deviceKey?: CryptoKey;
+  vaultIv?: string;
+  vaultCt?: string;
+  tokenIv?: string;
+  tokenCt?: string;
+  pinSalt?: string;
+  pinIv?: string;
+  pinCt?: string;
+  credentialId?: string;
+  bioIv?: string;
+  bioCt?: string;
+  bioKey?: string;
+};
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const name of ["remember", "cache", "meta"]) {
+        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("idb_blocked"));
+  });
+}
+
+function reqAs<T>(req: IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function idbGet<T>(store: string, key: string) {
+  const db = await openDb();
+  return reqAs<T | undefined>(db.transaction(store).objectStore(store).get(key));
+}
+
+export async function idbSet(store: string, key: string, value: unknown) {
+  const db = await openDb();
+  const tx = db.transaction(store, "readwrite");
+  tx.objectStore(store).put(value, key);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function idbDel(store: string, key: string) {
+  const db = await openDb();
+  const tx = db.transaction(store, "readwrite");
+  tx.objectStore(store).delete(key);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function idbKeys(store: string) {
+  const db = await openDb();
+  return reqAs<IDBValidKey[]>(db.transaction(store).objectStore(store).getAllKeys());
+}
+
+export async function wipeAccount(email: string) {
+  await Promise.all([idbDel("remember", email), idbDel("cache", email), idbDel("meta", email)]);
+  await phoneBioRemove(email);
+  const { clearPhoneAutofill } = await import("@/native/phoneAutofill");
+  await clearPhoneAutofill();
+}
+
+export async function saveDeviceWrap(email: string, vaultRaw: string, token: string) {
+  const deviceKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const vault = await encryptWith(deviceKey, vaultRaw);
+  const session = await encryptWith(deviceKey, token);
+  const prev = (await idbGet<Remember>("remember", email)) || {};
+  await idbSet("remember", email, {
+    ...prev,
+    deviceKey,
+    vaultIv: vault.iv,
+    vaultCt: vault.ct,
+    tokenIv: session.iv,
+    tokenCt: session.ct,
+  });
+}
+
+export async function unlockDevice(email: string) {
+  const row = await idbGet<Remember>("remember", email);
+  if (!row?.deviceKey || !row.vaultIv || !row.vaultCt || !row.tokenIv || !row.tokenCt) return null;
+  const vaultRaw = await decryptWith(row.deviceKey, row.vaultIv, row.vaultCt);
+  const token = await decryptWith(row.deviceKey, row.tokenIv, row.tokenCt);
+  return { vaultRaw, token, credentialId: row.credentialId || "" };
+}
+
+export async function savePinWrap(email: string, pin: string, vaultRaw: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await pinKey(pin, salt);
+  const box = await encryptWith(key, vaultRaw);
+  const prev = (await idbGet<Remember>("remember", email)) || {};
+  await idbSet("remember", email, {
+    ...prev,
+    pinSalt: btoa(String.fromCharCode(...salt)),
+    pinIv: box.iv,
+    pinCt: box.ct,
+  });
+}
+
+export async function unlockPin(email: string, pin: string) {
+  const row = await idbGet<Remember>("remember", email);
+  if (!row?.pinSalt || !row.pinIv || !row.pinCt) throw new Error("pin_failed");
+  const salt = Uint8Array.from(atob(row.pinSalt), (c) => c.charCodeAt(0));
+  const key = await pinKey(pin, salt);
+  return decryptWith(key, row.pinIv, row.pinCt);
+}
+
+export async function hasPin(email: string) {
+  const row = await idbGet<Remember>("remember", email);
+  return Boolean(row?.pinCt);
+}
+
+export async function saveBioWrap(email: string, vaultRaw: string, token: string, deviceSecret?: string) {
+  const raw = deviceSecret || btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+  const keyBytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const box = await encryptWith(key, JSON.stringify({ vaultRaw, token }));
+  const prev = (await idbGet<Remember>("remember", email)) || {};
+  await idbSet("remember", email, { ...prev, bioIv: box.iv, bioCt: box.ct, bioKey: deviceSecret ? "" : raw });
+  return raw;
+}
+
+export async function unlockBioWrap(email: string, deviceSecret: string) {
+  const row = await idbGet<Remember>("remember", email);
+  if (!row?.bioIv || !row.bioCt) return null;
+  const secret = deviceSecret || row.bioKey || "";
+  if (!secret) return null;
+  const keyBytes = Uint8Array.from(atob(secret), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+  const parsed = JSON.parse(await decryptWith(key, row.bioIv, row.bioCt)) as { vaultRaw: string; token: string };
+  return parsed;
+}
+
+export async function hasBioWrap(email: string) {
+  const row = await idbGet<Remember>("remember", email);
+  return Boolean(row?.bioCt);
+}
+
+export async function clearBioWrap(email: string) {
+  const prev = await idbGet<Remember>("remember", email);
+  if (!prev) return;
+  const next: Remember = { ...prev };
+  delete next.bioIv;
+  delete next.bioCt;
+  delete next.bioKey;
+  delete next.credentialId;
+  await idbSet("remember", email, next);
+}
+
+export async function saveCredential(email: string, credentialId: string) {
+  const prev = (await idbGet<Remember>("remember", email)) || {};
+  await idbSet("remember", email, { ...prev, credentialId });
+}
+
+async function pinKey(pin: string, salt: Uint8Array) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt: salt as BufferSource, iterations: 200_000 },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+async function encryptWith(key: CryptoKey, value: string) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value));
+  return { iv: btoa(String.fromCharCode(...iv)), ct: btoa(String.fromCharCode(...new Uint8Array(ct))) };
+}
+
+async function decryptWith(key: CryptoKey, iv: string, ct: string) {
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: Uint8Array.from(atob(iv), (c) => c.charCodeAt(0)) },
+    key,
+    Uint8Array.from(atob(ct), (c) => c.charCodeAt(0)),
+  );
+  return new TextDecoder().decode(plain);
+}
+
+// ---- v1.2.5: remembered Ekip Merkezi private key (device-bound, AES-GCM encrypted, IndexedDB only) ----
+type EkipRemember = Remember & { ekipDeviceKey?: CryptoKey; ekipIv?: string; ekipCt?: string };
+
+function bytesToB64(bytes: Uint8Array) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+export async function saveEkipRemember(accountId: string, pkcs8: Uint8Array) {
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, pkcs8 as BufferSource);
+  const prev = (await idbGet<EkipRemember>("remember", accountId)) || {};
+  await idbSet("remember", accountId, {
+    ...prev,
+    ekipDeviceKey: key,
+    ekipIv: bytesToB64(iv),
+    ekipCt: bytesToB64(new Uint8Array(ct)),
+  });
+}
+
+/** Returns the decrypted PKCS#8 bytes, or null when nothing is remembered / it cannot be decrypted. */
+export async function loadEkipRemember(accountId: string): Promise<Uint8Array | null> {
+  const row = await idbGet<EkipRemember>("remember", accountId);
+  if (!row?.ekipDeviceKey || !row.ekipIv || !row.ekipCt) return null;
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: Uint8Array.from(atob(row.ekipIv), (c) => c.charCodeAt(0)) },
+      row.ekipDeviceKey,
+      Uint8Array.from(atob(row.ekipCt), (c) => c.charCodeAt(0)),
+    );
+    return new Uint8Array(plain);
+  } catch {
+    return null;
+  }
+}
+
+export async function hasEkipRemember(accountId: string) {
+  const row = await idbGet<EkipRemember>("remember", accountId);
+  return Boolean(row?.ekipDeviceKey && row.ekipIv && row.ekipCt);
+}
+
+export async function clearEkipRemember(accountId: string) {
+  const prev = await idbGet<EkipRemember>("remember", accountId);
+  if (!prev) return;
+  const next: EkipRemember = { ...prev };
+  delete next.ekipDeviceKey;
+  delete next.ekipIv;
+  delete next.ekipCt;
+  await idbSet("remember", accountId, next);
+}

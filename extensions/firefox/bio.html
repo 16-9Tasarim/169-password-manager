@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <title>169 biyometrik onay</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #121418; color: #e8edf2; font: 14px/1.4 "Segoe UI", sans-serif; }
+      main { width: min(360px, 92vw); background: #1b2127; border: 1px solid #2a333b; border-radius: 16px; padding: 18px; }
+      button { margin-top: 12px; background: #1f8a64; color: white; border: 0; border-radius: 10px; padding: 8px 12px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <strong>169 Password Manager</strong>
+      <p id="msg">Windows Hello / parmak izi / yüz ile onaylayın.</p>
+      <button id="go" type="button">Biyometri ile onayla</button>
+    </main>
+    <script src="bio.js"></script>
+  </body>
+</html>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/autofill_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#121418"
+    android:importantForAutofill="noExcludeDescendants"
+    android:orientation="vertical">
+    <EditText
+        android:id="@+id/autofill_search"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_margin="12dp"
+        android:inputType="textNoSuggestions"
+        android:textColor="#F8FAFC"
+        android:textColorHint="#94A3B8" />
+    <ListView
+        android:id="@+id/autofill_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="#222A31"
+        android:dividerHeight="1dp" />
+</LinearLayout>

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <title>169 Password Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <strong>169</strong>
+          <span id="subtitle">Password Manager</span>
+        </div>
+        <div class="header-actions">
+          <button id="lang" type="button">EN</button>
+          <button id="lock" type="button">Kilitle</button>
+        </div>
+      </header>
+
+      <section class="server">
+        <label for="lockTimeout" id="lockLabel">Otomatik kilit</label>
+        <select id="lockTimeout">
+          <option value="until_device_restart" selected>Bilgisayar açık olduğu sürece açık kalsın</option>
+          <option value="1">1 dakika</option>
+          <option value="5">5 dakika</option>
+          <option value="15">15 dakika</option>
+          <option value="30">30 dakika</option>
+          <option value="60">1 saat</option>
+          <option value="240">4 saat</option>
+        </select>
+        <label><input id="lockSleep" type="checkbox" /> Ekran kilitlenince kilitle</label>
+      </section>
+
+      <section class="server">
+        <label for="bridgeToken" id="bridgeTokenLabel">Masaüstü Eşleştirme Kodu (Pairing Token)</label>
+        <div class="row">
+          <input id="bridgeToken" type="password" spellcheck="false" placeholder="Ayarlar → Tarayıcı Eklentileri" />
+          <button id="saveBridgeToken" type="button">Kaydet</button>
+        </div>
+      </section>
+
+      <section class="server" hidden>
+        <label for="server" id="serverLabel">Sunucu / canlı uygulama adresi</label>
+        <div class="row">
+          <input id="server" spellcheck="false" placeholder="https://your-firebase-project.web.app" />
+          <button id="saveServer" type="button">Kaydet</button>
+        </div>
+        <p id="serverHint" class="muted">Kasa adresi https://your-firebase-project.web.app</p>
+      </section>
+
+      <section id="unlockBox">
+        <label for="email" id="emailLabel">E-posta</label>
+        <input id="email" type="email" autocomplete="username" />
+        <label for="master" id="masterLabel">Ana parola</label>
+        <input id="master" type="password" autocomplete="current-password" />
+        <label for="totp" id="totpLabel" hidden>Kimlik doğrulayıcı kodu</label>
+        <input id="totp" inputmode="numeric" hidden />
+        <button id="unlock" class="primary" type="button">Kasayı aç</button>
+      </section>
+
+      <section id="accounts"></section>
+      <section id="tabInfo" class="muted"></section>
+      <section id="warn" class="warn" hidden></section>
+      <section id="capture" class="capture" hidden></section>
+      <section id="matches"></section>
+
+      <footer>
+        <button id="openApp" type="button">Web uygulamasını aç</button>
+        <button id="refresh" type="button">Yenile</button>
+      </footer>
+      <p id="status" class="muted"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

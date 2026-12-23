@@ -1,0 +1,1 @@
+{ "addons": { "password-manager@example.com": { "updates": [ { "version": "1.2.47", "update_link": "https://your-firebase-project.web.app/downloads/169-firefox-extension.xpi", "update_hash": "sha256:fef41fed303b7fef4df37e3bff1eb1359c10359d4cd129410e1ef35de844ab9e", "applications": { "gecko": { "strict_min_version": "128.0" } } } ] } } }

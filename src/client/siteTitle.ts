@@ -1,5 +1,5 @@
-// v1.2.12 — clean record titles: the site's own name first ("Vatan Bilgisayar"), not the page that was open when it was saved
-// ("Product X ... - Vatan Bilgisayar", "User Login | DROPBOX", "Authenticate to GitLab").
+// v1.2.12 — clean record titles: the site's own name first ("Ornek Market"), not the page that was open when it was saved
+// ("Kablosuz Kulaklik X200 ... - Ornek Market", "User Login | ACMEPAY", "Authenticate to Examplesoft").
 
 import { decodeEntities } from "@/client/autoCategory";
 
@@ -13,7 +13,7 @@ const GENERIC = [
 const norm = (s: string) =>
   s.toLocaleLowerCase("tr").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ı/g, "i").replace(/[^a-z0-9]/g, "");
 
-/** Main label of a host: "www.vatanbilgisayar.com" → "vatanbilgisayar", "id.gitlab.com" → "gitlab", "x.gov.tr" → "x". */
+/** Main label of a host: "www.ornekmarket.com" → "ornekmarket", "id.examplesoft.com" → "examplesoft", "x.gov.tr" → "x". */
 export function hostBrand(url?: string) {
   const raw = String(url || "").trim();
   if (!raw) return "";
@@ -52,12 +52,12 @@ export function cleanTitle(name: string, url?: string): string | null {
   const brand = hostBrand(url);
   const nb = norm(brand);
   const segs = title.split(SEP).map((s) => s.trim()).filter(Boolean);
-  // 1) a part of the title that is the site's own name (Vatan Bilgisayar ↔ vatanbilgisayar)
+  // 1) a part of the title that is the site's own name (Ornek Market ↔ ornekmarket)
   if (nb && segs.length > 1) {
     const hit = segs.find((s) => { const ns = norm(stripGeneric(s)); return ns && (ns === nb || (ns.length >= 4 && (nb.includes(ns) || ns.includes(nb)))); });
     if (hit) { const clean = stripGeneric(hit); return clean && clean !== title ? clean : decodedOnly; }
   }
-  // 2) "Authenticate to GitLab", "Login - Site" → drop the generic words
+  // 2) "Authenticate to Examplesoft", "Login - Site" → drop the generic words
   const kept = segs.map(stripGeneric).filter((s) => s && !isGeneric(s));
   if (segs.length > 1 && kept.length === 1) return kept[0] !== title ? kept[0] : decodedOnly;
   if (segs.length === 1 && title.length > 40 && nb && norm(title).includes(nb)) return titleCase(brand);
@@ -74,8 +74,8 @@ export function cleanTitle(name: string, url?: string): string | null {
 
 /**
  * v1.2.45: the record's name as shown under the account in the phone's fill list, in one style: the user name and
- * e-mail addresses are taken out ("Google Mail office2@example.com" → "Google Mail"), page clutter is
- * cleaned ("Login | Paraşüt" → "Paraşüt"), and an empty result falls back to the site's own name.
+ * e-mail addresses are taken out ("Google Mail user@example.com" → "Google Mail"), page clutter is
+ * cleaned ("Login | Ornek Muhasebe" → "Ornek Muhasebe"), and an empty result falls back to the site's own name.
  */
 export function fillName(name: string, url: string | undefined, user: string) {
   let text = String(name || "").replace(/\s+/g, " ").trim();

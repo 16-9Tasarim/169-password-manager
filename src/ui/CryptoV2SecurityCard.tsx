@@ -50,7 +50,8 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
       v.setToast({ text: en ? "Unlock your vault first." : "Önce kasanı açmalısın.", tone: "error" });
       return;
     }
-    const pinToUse = newPin.trim() || "1234";
+    // v1.2.48: no default PIN ("1234" was filled in when the box was left empty).
+    const pinToUse = newPin.trim();
     if (pinToUse.length < 4) {
       v.setToast({ text: en ? "PIN must be at least 4 characters." : "Kasa şifresi en az 4 karakter olmalı.", tone: "error" });
       return;
@@ -87,7 +88,8 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
     if (!prepared || !account.privateKey) return;
     setBusy(true);
     try {
-      const pinToUse = newPin.trim() || "1234";
+      const pinToUse = newPin.trim();
+      if (pinToUse.length < 4) { setBusy(false); return; }
       let adapters: MigrationV2Adapters;
       if (account.source === "demo") {
         let memDoc: VaultUserV2Doc | null = null;

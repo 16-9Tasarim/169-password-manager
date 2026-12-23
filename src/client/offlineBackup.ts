@@ -23,6 +23,8 @@ export type SelfContainedOfflineBackup = {
   kdfIterations: 600000;
   kdfSalt: string;
   wrappedVaultKey: Box;
+  /** v1.2.48: salt of the master password (not secret). Present = the backup opens with master password + Secret Key. */
+  masterKdfSalt?: string;
   savedAt: string;
   slot: string;
   itemCount: number;
@@ -65,6 +67,7 @@ export async function createSelfContainedOfflineBackup<T>(params: {
   secretKey?: string;
   kdfSalt?: string;
   wrappedVaultKey?: Box;
+  masterKdfSalt?: string;
   vaultKeyRaw32: Uint8Array;
   payload: T;
   itemCount?: number;
@@ -95,6 +98,7 @@ export async function createSelfContainedOfflineBackup<T>(params: {
     kdfIterations: 600000,
     kdfSalt: salt,
     wrappedVaultKey,
+    ...(params.masterKdfSalt ? { masterKdfSalt: params.masterKdfSalt } : {}),
     savedAt: new Date().toISOString(),
     slot: params.slot || "daily-0",
     itemCount: Number(params.itemCount || 0),
@@ -132,6 +136,30 @@ export async function unlockSelfContainedOfflineBackup<T>(params: {
     wipe(vaultKeyRaw32);
     throw err;
   }
+}
+
+/**
+ * v1.2.48: opens a backup made with the master password: the master password is turned into the same vault key the
+ * app uses (PBKDF2-SHA256, 600,000 rounds, the salt saved in the backup), which then unlocks it with the Secret Key.
+ */
+export async function unlockOfflineBackupWithMaster<T>(params: {
+  backup: SelfContainedOfflineBackup;
+  masterPassword: string;
+  secretKey: string;
+}): Promise<{ payload: T; vaultKeyRaw32: Uint8Array }> {
+  if (!params.backup?.masterKdfSalt) throw new Error("backup_needs_pin");
+  const { deriveKeys } = await import("@/client/crypto");
+  const keys = await deriveKeys(params.masterPassword, params.backup.masterKdfSalt);
+  return unlockSelfContainedOfflineBackup<T>({ backup: params.backup, pin: keys.vault, secretKey: params.secretKey });
+}
+
+/**
+ * v1.2.48: the offline unlock path. Backups from 1.2.48 on are opened with the master password (masterKdfSalt set);
+ * older envelopes keep the PIN path they were made with.
+ */
+export async function openOfflineBackupForUnlock<T>(backup: SelfContainedOfflineBackup, password: string, secretKey: string) {
+  if (backup.masterKdfSalt) return unlockOfflineBackupWithMaster<T>({ backup, masterPassword: password, secretKey });
+  return unlockSelfContainedOfflineBackup<T>({ backup, pin: password, secretKey });
 }
 
 type DesktopBackupApi = {

@@ -18,15 +18,24 @@ The goal was to replace a classic desktop password manager while keeping the eve
 - One **Windows Hello / Touch ID** unlock opens **every linked account** at once: personal, office and team.
 - **One click** stars an item, or copies its username or password.
 - Copied passwords are cleared from the clipboard after 30 s and are excluded from the Windows clipboard history.
-- It **works offline**, with an encrypted local cache and rotating encrypted offline backups.
+- It **works offline**, with an encrypted local cache and rotating encrypted offline backups (locked with the master password + the device's Secret Key).
 - It **imports** Sticky Password XML (folders and groups included), browser CSV files, bookmarks and ICS calendars.
 
 ## Security model, in short
 
 | Piece | What it does |
 | --- | --- |
-| **Crypto v2** (`src/client/cryptoV2.ts`) | Your master password and a 128-bit **Secret Key** that lives only on your devices go through PBKDF2-SHA256 with 600,000 iterations together. The result is the key-encryption key (KEK). The KEK wraps a random 256-bit VaultKey, and the VaultKey wraps one key per item. Everything uses AES-256-GCM with AAD and a fresh 96-bit IV on every write. Only the browser's own WebCrypto is used; there is no WASM crypto. |
-| **Server** | Stores only ciphertext and wrapped keys. The server never sees plain text, the Secret Key or the VaultKey; Firestore rules refuse writes that contain them. |
+| **Encryption** | **Default (v1):** the master password goes through PBKDF2-SHA256 with 600,000 iterations; the result unwraps the account's RSA private key, which unwraps one AES-256-GCM key per item. **Optional Crypto v2** (`src/client/cryptoV2.ts`, turned on per account under Settings → Security): the master password *and* a 128-bit **Secret Key** that lives only on your devices go into the same KDF; the result wraps a random 256-bit VaultKey. Everything uses AES-256-GCM with a fresh 96-bit IV; only the browser's WebCrypto is used. |
+| **Server** | Stores only ciphertext and wrapped keys; it never sees plain text, the master password or the Secret Key. |
+
+### Known trade-offs (read before you fork)
+
+These are deliberate choices for an easy daily workflow. Decide for your own deployment:
+
+- **E-mail reset of the master password (v1 accounts).** To allow "I forgot my master password" by e-mail, a recovery copy of the private key and the key that opens it are stored in the user's own Firestore document (`users/{email}/private/recovery`). Whoever controls the user's e-mail / Google account (or the Firebase project) can therefore open a v1 vault without the master password. Accounts upgraded to Crypto v2 remove this copy. If you do not want this, turn the e-mail reset off and rely on the Emergency Kit.
+- **Remembered devices.** By default a vault stays open until the device restarts, and a device that was unlocked once can reopen with Windows Hello / Touch ID / PIN. Shorten the auto-lock in Settings for shared machines.
+- **Short master passwords** (4+ characters) are allowed so a PIN can be used; the KDF cost is the only protection against guessing for such passwords.
+- **Windows updates** are checked against a SHA-256 published with the release, not an Authenticode signature; sign your installer if you distribute it widely.
 | **Isolation** | Each personal vault stands alone. An admin cannot decrypt another person's vault. |
 | **Recovery** | Emergency Kit, plus an optional admin-approved recovery using RSA-OAEP / SHA-256 with a *pinned* admin key fingerprint (`src/client/emergencyKit.ts`). |
 | **Brute force** | 5 attempts for the PIN or master password; on desktop the counter is kept in the main process so it cannot be tampered with. |

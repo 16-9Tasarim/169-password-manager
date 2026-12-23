@@ -1,5 +1,5 @@
 // v1.2.25: puts the Turkish letters back into names read without them. The machine-readable lines on the back of an ID
-// (and passports) print ÇAĞLA ŞİMŞEK as CAGLA SIMSEK, and OCR often misses the dot of İ (ELİF → «Elıf»).
+// (and passports) print ÇAĞLA DOĞAN as CAGLA DOGAN, and OCR often misses the dot of İ (EMİNE → «Emıne»).
 // A word is compared with its accents removed; when it matches a common Turkish first name, surname or city, the
 // Turkish spelling is used. Unknown words are left as they are (the user sees and can correct them before saving).
 // Everything stays on this device.
@@ -52,7 +52,7 @@ export function restoreTurkish(text: string): string {
   return text.replace(/[A-Za-zÇĞİÖŞÜçğıöşüÂâÎîÛû]+/g, (w) => {
     const hit = lookup().get(trFold(w));
     if (!hit) return w;
-    // keep the casing the text had: «ŞİMŞEK» stays upper case, «Simsek» becomes «Şimşek»
+    // keep the casing the text had: «DOĞAN» stays upper case, «Dogan» becomes «Doğan»
     return w === w.toUpperCase() && w.length > 1 ? hit.toLocaleUpperCase("tr-TR") : hit;
   });
 }

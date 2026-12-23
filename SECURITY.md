@@ -19,6 +19,6 @@ These are in scope:
 
 ## Design notes for reviewers
 
-- The server only ever stores ciphertext and wrapped keys. The master password and the Secret Key never leave the device.
+- The server only ever stores ciphertext and wrapped keys. The master password and the Secret Key never leave the device. See "Known trade-offs" in the README for the e-mail reset copy, which is the main exception.
 - The Firebase web config is public by design. Access control is in `firestore.rules`, and anything the rules do not allow is denied.
 - If you run your own instance, replace `PINNED_ADMIN_FINGERPRINT` in `src/client/emergencyKit.ts` (see `docs/SETUP.md`).

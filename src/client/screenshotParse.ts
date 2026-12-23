@@ -94,7 +94,7 @@ export function datesIn(line: string): string[] {
     const Y = Number(y), M = Number(m), D = Number(d);
     if (Y >= 1900 && Y <= 2100 && M >= 1 && M <= 12 && D >= 1 && D <= 31) out.push(`${Y}-${pad(m)}-${pad(d)}`);
   };
-  // v1.2.25: OCR reads digits in a date as look-alike letters (O3.O9.l988, 3O.O5.2O31): put the digits back first
+  // v1.2.25: OCR reads digits in a date as look-alike letters (O7.O4.l991, 2O.1O.2O32): put the digits back first
   line = line.replace(/[0-9OoIlSB]{1,4}(?:[./-][0-9OoIlSB]{1,4}){2}/g, (d) => (/\d/.test(d) ? d.replace(/[Oo]/g, "0").replace(/[Il]/g, "1").replace(/S/g, "5").replace(/B/g, "8") : d));
   for (const m of line.matchAll(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/g)) ok(m[3], m[2], m[1]);
   for (const m of line.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g)) ok(m[1], m[2], m[3]);
@@ -235,7 +235,7 @@ export function parseMrz(text: string): Mrz | null {
     const src = /^P[A-Z<]TUR/.test(l) ? l.slice(5) : l;
     const m = src.match(/^([A-Z]+(?:<[A-Z]+)*)<<([A-Z]+(?:<[A-Z]+)*)/);
     if (!m || /\d/.test(src.slice(0, m[0].length)) || /^[IAC]<?TUR/.test(l)) continue;
-    // MRZ letters are plain Latin: SIMSEK is Simsek (not «Sımsek»); the front side, if read, gives the Turkish spelling
+    // MRZ letters are plain Latin: DOGAN is Dogan (not «Dogın»); the front side, if read, gives the Turkish spelling
     const latin = (x: string) => x.replace(/</g, " ").trim().toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
     out.lastName = latin(m[1]);
     out.firstName = latin(m[2]);
@@ -325,7 +325,7 @@ export function parseScreenshotText(raw: string, force?: ShotKind): ShotResult {
     if (first && !/\d/.test(first)) fields.firstName = titleCase(first);
     if (last && !/\d/.test(last)) fields.lastName = titleCase(last);
     // v1.2.24: in a photo the «Soyadı / Surname» label is often mid-line with background noise around it; the name is
-    // the capitalised word(s) on the next line («ği ŞİMŞEK hy,» → ŞİMŞEK). This wins over a same-line guess.
+    // the capitalised word(s) on the next line («ği DOĞAN hy,» → DOĞAN). This wins over a same-line guess.
     const capsBelow = (re: RegExp) => {
       const i = lines.findIndex((l) => re.test(l));
       if (i < 0) return "";
@@ -354,7 +354,7 @@ export function parseScreenshotText(raw: string, force?: ShotKind): ShotResult {
       if (caps[1]) fields.firstName = titleCase(caps[1]);
     }
     // v1.2.24: the back of the card (or a passport) — the machine-readable lines are checksum-verified.
-    // They have no Turkish letters (ŞİMŞEK → SIMSEK), so a name already read from the front wins when it is the same name.
+    // They have no Turkish letters (DOĞAN → DOGAN), so a name already read from the front wins when it is the same name.
     if (mrz) {
       const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").toLowerCase();
       if (mrz.lastName && (!fields.lastName || fold(fields.lastName) !== fold(mrz.lastName))) fields.lastName = mrz.lastName;
@@ -373,7 +373,7 @@ export function parseScreenshotText(raw: string, force?: ShotKind): ShotResult {
     const mother = nameOnly(capsBelow(LBL.mother) || valueAfter(lines, LBL.mother)), father = nameOnly(capsBelow(LBL.father) || valueAfter(lines, LBL.father));
     if (mother) fields.motherName = mother;
     if (father) fields.fatherName = father;
-    // Turkish ID card serial: letter, 2 digits, letter, 5 digits (X10Y20304); gender «E / M» or «K / F» under its label
+    // Turkish ID card serial: letter, 2 digits, letter, 5 digits (C47M81236); gender «E / M» or «K / F» under its label
     if (!fields.docNo) { const ser = all.toUpperCase().match(/(?<![A-Z0-9])[A-Z][0-9O]{2}[A-Z][0-9O]{5}(?![A-Z0-9])/)?.[0]; if (ser) fields.docNo = ser[0] + ser.slice(1, 3).replace(/O/g, "0") + ser[3] + ser.slice(4).replace(/O/g, "0"); }
     if (!fields.gender) {
       const gi = lines.findIndex((l) => LBL.gender.test(l));
@@ -396,7 +396,7 @@ export function parseScreenshotText(raw: string, force?: ShotKind): ShotResult {
     if (phone) { const d = phone.replace(/\D/g, "").replace(/^90/, "").replace(/^0/, ""); if (d.length === 10) fields.phoneMobile = `+90 ${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8)}`; }
     const addr = valueAfter(lines, LBL.address);
     if (addr) fields.address1 = addr;
-    // v1.2.25: Turkish letters back for names read without them (back side «CAGLA» → Çağla, OCR «Elıf» → Elif)
+    // v1.2.25: Turkish letters back for names read without them (back side «CAGLA» → Çağla, OCR «Emıne» → Emine)
     for (const k of ["firstName", "lastName", "motherName", "fatherName"]) if (fields[k]) fields[k] = restoreTurkish(fields[k]);
     if (mrz?.passport && fields.docNo && !fields.passportNo) { fields.passportNo = fields.docNo; delete fields.docNo; }
     name = [fields.firstName, fields.lastName].filter(Boolean).join(" ") || (/(pasaport|passport)/i.test(all) || mrz?.passport ? "Pasaport" : "Kimlik");
@@ -460,7 +460,7 @@ export function parseScreenshotText(raw: string, force?: ShotKind): ShotResult {
 
 /** Applies a (possibly user-edited) result to a record: fills only empty fields of an existing draft, everything on a new one. */
 /** v1.2.24: values in the record that the picture reads differently (front vs back of an ID, or an older entry).
- *  Letters without Turkish accents count as the same (ŞİMŞEK on the front = SIMSEK on the back). */
+ *  Letters without Turkish accents count as the same (DOĞAN on the front = DOGAN on the back). */
 export function shotConflicts(base: EntryData | null, shot: ShotResult): Record<string, string> {
   if (!base) return {};
   const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").replace(/[\s.\-/]/g, "").toLowerCase();

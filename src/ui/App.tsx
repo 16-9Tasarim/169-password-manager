@@ -2035,7 +2035,6 @@ function UnlockModal({ email, onClose }: { email: string; onClose: () => void })
         <input value={pin} onChange={(e) => setPin(e.target.value)} placeholder={v.t("auth.pin")} />
         <button className="ghost" onClick={() => void v.unlockPin(email, pin).then(onClose)}><Keyboard />{v.t("auth.pin")}</button>
         <button className="ghost" onClick={() => void v.unlockBiometric(email).then(onClose).catch(() => undefined)}><Fingerprint />{v.t("auth.bio")}</button>
-        <button className="ghost" onClick={() => void v.unlockDevice(email).then(onClose)}><Shield />{v.t("auth.device")}</button>
         <button className="ghost" onClick={() => { onClose(); v.openReset(account?.user.email || email); }}>{v.t("auth.forgotMail")}</button>
         <button className="ghost" onClick={onClose}>{v.t("action.cancel")}</button>
       </div>
@@ -5694,6 +5693,20 @@ function PinSetter() {
   );
 }
 
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export function backupCodes(count: number, length = 8) {
+  return Array.from({ length: count }, () => {
+    let out = "";
+    while (out.length < length) {
+      // rejection sampling: 256 is a multiple of 32, so every byte maps evenly
+      for (const b of crypto.getRandomValues(new Uint8Array(length))) {
+        if (out.length < length) out += CODE_ALPHABET[b % CODE_ALPHABET.length];
+      }
+    }
+    return out;
+  });
+}
+
 function TwoFactor() {
   const v = useVault();
   const account = v.accounts.find((row) => row.accountId === v.active && !row.locked);
@@ -5705,7 +5718,8 @@ function TwoFactor() {
       {secret && <p>{secret}</p>}
       <button className="primary" disabled={!secret.trim()} onClick={() => void (async () => {
         if (!secret.trim()) return;
-        const codes = Array.from({ length: 8 }, () => Math.random().toString(36).slice(2, 10).toUpperCase());
+        // v1.2.48: backup codes from the system's secure random source (8 characters, no look-alike letters).
+        const codes = backupCodes(8);
         const hashes = await Promise.all(codes.map((code) => sha256Hex(code)));
         const key = await aesFromRaw(account.vaultRaw!);
         const box = await encryptJson(key, { totpSecret: secret, totpEnabled: true, backupHashes: hashes, masterChangedAt: new Date().toISOString() });
@@ -6001,20 +6015,66 @@ function ImportView() {
           ? "Office passwords can only be exported by the administrator."
           : "Ofis şifrelerini yalnızca yönetici dışa aktarabilir. Bu hesapla dışa aktarma kapalı."}</p>
       ) : (
-      <button className="ghost" data-testid="export-csv-btn" disabled={jobBusy} onClick={() => {
-        if (!canExportAccount(active)) return;
-        const rows = [["name", "url", "user", "pass"]];
-        for (const item of active?.items || []) rows.push([item.data.name, item.data.url, primaryLogin(item.data)?.user || "", itemSecret(item)]);
-        const csv = rows.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
-        const blob = new Blob([csv], { type: "text/csv" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "169-export.csv";
-        a.click();
-      }}><Download />{v.t("export.csv")}</button>
+      <ExportCsvButton active={active} jobBusy={jobBusy} />
       )}
       <p className="muted">{v.t("export.warn")}</p>
+    </div>
+  );
+}
+
+/** v1.2.48: every password leaves as plain text in a CSV, so the owner is confirmed first
+ *  (Windows Hello / Touch ID / phone biometrics, or the master password when none is set up). */
+function ExportCsvButton({ active, jobBusy }: { active?: Account | null; jobBusy: boolean }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [ask, setAsk] = useState(false);
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  function download() {
+    if (!active) return;
+    if (!canExportAccount(active)) return;
+    const rows = [["name", "url", "user", "pass"]];
+    for (const item of active.items || []) rows.push([item.data.name, item.data.url, primaryLogin(item.data)?.user || "", itemSecret(item)]);
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell ?? "").replaceAll('"', '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "169-export.csv";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  async function confirm(password?: string) {
+    if (!active) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await v.confirmOwner(active.user.email, password);
+      setAsk(false);
+      setPw("");
+      download();
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "generic";
+      if (password === undefined && (code === "biometric_unenrolled" || code === "biometric_unavailable")) { setAsk(true); return; }
+      setAsk(true);
+      setErr(code === "bad_password" ? (en ? "Wrong master password." : "Ana şifre yanlış.") : (en ? "Could not confirm it is you." : "Kimliğin doğrulanamadı."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="stack" data-testid="export-csv">
+      <button className="ghost" data-testid="export-csv-btn" disabled={jobBusy || busy || !active} onClick={() => void confirm()}>
+        {busy ? <Loader2 className="spin" size={15} /> : <Download />}{v.t("export.csv")}
+      </button>
+      {ask && (
+        <form className="row" data-testid="export-csv-ask" onSubmit={(e) => { e.preventDefault(); if (pw) void confirm(pw); }}>
+          <div className="input-wrap"><Lock /><input type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} placeholder={en ? "Master password to export" : "Dışa aktarmak için ana şifre"} aria-label={en ? "Master password" : "Ana şifre"} /></div>
+          <button className="primary" type="submit" disabled={!pw || busy}>{en ? "Confirm" : "Onayla"}</button>
+          <button className="ghost" type="button" onClick={() => { setAsk(false); setPw(""); setErr(""); }}>{v.t("action.cancel")}</button>
+        </form>
+      )}
+      {err && <p className="muted small" role="alert" style={{ color: "var(--danger, #f87171)" }}>{err}</p>}
     </div>
   );
 }

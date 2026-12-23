@@ -39,7 +39,7 @@ import { exactFingerprint, importFingerprint } from "@/client/stickyImport";
 import { accountPresent, addedBesideExisting, upsertPendingTotpAccount } from "@/client/accountShell";
 import { resetPendingEkip, siblingIdsToUnlock, unlockSiblingsSettled } from "@/client/unifiedUnlock";
 import { forgetAccount, readRememberedAccounts, rememberAccount, type RememberedAccount } from "@/client/rememberedAccounts";
-import { readOfflineBackup, unlockSelfContainedOfflineBackup } from "@/client/offlineBackup";
+import { openOfflineBackupForUnlock, readOfflineBackup } from "@/client/offlineBackup";
 import { importAes256Key } from "@/client/cryptoV2";
 import { readLocalSecretKey } from "@/client/secretKey";
 import {
@@ -2027,11 +2027,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const localSecretKey = await readLocalSecretKey(sessionEmail).catch(() => null);
         if (localBackup && localSecretKey) {
           try {
-            const opened = await unlockSelfContainedOfflineBackup<{ items?: { id: string; data: EntryData }[] }>({
-              backup: localBackup,
-              pin: password,
-              secretKey: localSecretKey,
-            });
+            // v1.2.48: new backups open with the master password (+ this device's Secret Key)
+            const opened = await openOfflineBackupForUnlock<{ items?: { id: string; data: EntryData }[] }>(localBackup, password, localSecretKey);
             const offlineAesKey = await importAes256Key(opened.vaultKeyRaw32);
             const offlineItems: OpenItem[] = (opened.payload?.items || []).map((row) => ({
               aesKey: offlineAesKey,

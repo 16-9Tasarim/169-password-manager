@@ -27,11 +27,11 @@ check("Card: number (even with O for 0), expiry, CVV, name, bank, network", () =
 });
 
 check("Bank: IBAN, bank, holder, currency", () => {
-  const r = parseScreenshotText("Ziraat Bankası\nAlıcı Adı: Çağla Şimşek\nIBAN\nTR33 0006 1005 1978 6457 8413 26\nHesap No: 12345678-5001\nUSD hesabı");
+  const r = parseScreenshotText("Ziraat Bankası\nAlıcı Adı: Çağla Doğan\nIBAN\nTR33 0006 1005 1978 6457 8413 26\nHesap No: 12345678-5001\nUSD hesabı");
   assert.equal(r.kind, "bank");
   assert.equal(r.fields.iban, "TR33 0006 1005 1978 6457 8413 26");
   assert.equal(r.fields.bankName, "Ziraat Bankası");
-  assert.equal(r.fields.holder, "Çağla Şimşek");
+  assert.equal(r.fields.holder, "Çağla Doğan");
   assert.equal(r.fields.accountNo, "12345678-5001");
   assert.equal(r.fields.currency, "USD");
 });
@@ -47,14 +47,14 @@ check("Identity card: T.C. no, name on the next line, birth date, validity", () 
 });
 
 check("v1.2.24: a sideways phone photo of an ID (labels unreadable) still gives number, name and dates", () => {
-  // made-up sample in the shape of a low-resolution OCR result
-  const r = parseScreenshotText("Sa —— ==\nTÜRKİYE CUMHURİYETİ KİMLİK KARTI\nREPUBLIC OF TURKEY IDENTITY CARD\n10000000146 :\nYILMAZ ş\ni ADA\nib Date of Birth siyeti / Görde\n12.04.1985 E/M (10203\nSEE 20.08.2032 sine -\nKanz Haaa");
+  // synthetic sample shaped like OCR of a sideways phone photo after turning it upright (low resolution)
+  const r = parseScreenshotText("Sa —— ==\nTÜRKİYE CUMHURİYETİ KİMLİK KARTI\nREPUBLIC OF TURKEY IDENTITY CARD\n10000000146 :\nYILMAZ ş\ni ADA\nib Date of Birth siyeti / Görde\n07.04.1991 E/M (21525\nSEE 20.10.2032 sine -\nKanz Haaa");
   assert.equal(r.kind, "identity");
   assert.equal(r.fields.idNumber, "10000000146");
   assert.equal(r.fields.lastName, "Yılmaz");
   assert.equal(r.fields.firstName, "Ada");
-  assert.equal(r.fields.birthDate, "1985-04-12");
-  assert.equal(r.fields.membership, "2032-08-20");
+  assert.equal(r.fields.birthDate, "1991-04-07");
+  assert.equal(r.fields.membership, "2032-10-20");
   assert.equal(parseScreenshotText("BL VA ç a A BA al ae ÇAL\nxx yy").name, "", "noise gives no made-up title");
 });
 
@@ -88,9 +88,9 @@ check("Membership: fee, currency, monthly/yearly, renewal and end dates", () => 
 });
 
 check("Web login: site, user, password; masked dots are not taken as a password", () => {
-  const r = parseScreenshotText("instagram.com\nKullanıcı adı: ali.yilmaz\nŞifre: Ornek_1234");
+  const r = parseScreenshotText("instagram.com\nKullanıcı adı: ali.yilmaz\nŞifre: deneme_1234");
   assert.equal(r.kind, "web");
-  assert.deepEqual([r.url, r.user, r.pass, r.name], ["instagram.com", "ali.yilmaz", "Ornek_1234", "Instagram"]);
+  assert.deepEqual([r.url, r.user, r.pass, r.name], ["instagram.com", "ali.yilmaz", "deneme_1234", "Instagram"]);
   assert.equal(parseScreenshotText("E-posta: a@b.com\nŞifre: ••••••••").pass, "");
   assert.ok(all(r).has("pass"));
 });
@@ -123,7 +123,7 @@ check("Wiring: OCR runs from the app's own files only; editor and «Ekle» offer
 check("v1.2.24: back of the ID (machine-readable lines) fills the same record; differences are the user's choice", () => {
   // OCR of a back side: «<<» sometimes comes out as «««» or with spaces; the check digits still verify the dates
   const back = "TÜRKİYE CUMHURİYETİ KİMLİK KARTI\nAnne Adı / Mother's Name\nAYŞE\nBaba Adı / Father's Name\nMEHMET\nI<TURB12C34567<1<10000000146<<<\n9001158F3306208TUR<<<<<<<<<<<8\nYILMAZ«ADA<NUR<<<<<<<<<<<<<<";
-  assert.equal(parseMrz("I<KTURX10Y203043<10000000146<<<")?.docNo, "X10Y20304", "a stray letter after I< is tolerated");
+  assert.equal(parseMrz("I<KTURC47M812361<10000000146<<<")?.docNo, "C47M81236", "a stray letter after I< is tolerated");
   const m = parseMrz(back)!;
   assert.deepEqual([m.idNumber, m.docNo, m.birthDate, m.expiry, m.sex, m.lastName, m.firstName], ["10000000146", "B12C34567", "1990-01-15", "2033-06-20", "F", "Yilmaz", "Ada Nur"]);
   const r = parseScreenshotText(back);
@@ -150,13 +150,13 @@ check("v1.2.24: back of the ID (machine-readable lines) fills the same record; d
 });
 
 check("v1.2.25: Turkish letters come back in names; look-alike letters in numbers and dates are fixed; a checked number wins", () => {
-  assert.equal(restoreTurkish("Cagla Simsek"), "Çağla Şimşek");
-  assert.equal(restoreTurkish("Elıf"), "Elif", "missed dot of İ");
-  assert.equal(restoreTurkish("SIMSEK"), "ŞİMŞEK");
+  assert.equal(restoreTurkish("Cagla Dogan"), "Çağla Doğan");
+  assert.equal(restoreTurkish("Emıne"), "Emine", "missed dot of İ");
+  assert.equal(restoreTurkish("DOGAN"), "DOĞAN");
   assert.equal(restoreTurkish("Zxqv"), "Zxqv", "unknown words stay");
-  const back = parseScreenshotText("Anne Adı / Mother's Name\nELIF\nI<TURB12C34567<1<10000000146<<<\n9001158M3306208TUR<<<<<<<<<<<8\nSIMSEK<<CAGLA<<<<<<<<<<<<<<<<");
-  assert.deepEqual([back.fields.lastName, back.fields.firstName, back.fields.motherName], ["Şimşek", "Çağla", "Elif"]);
-  assert.deepEqual(datesIn("Doğum l2.O4.l985 — Geçerlilik 2O.O8.2O32"), ["1985-04-12", "2032-08-20"]);
+  const back = parseScreenshotText("Anne Adı / Mother's Name\nEMINE\nI<TURB12C34567<1<10000000146<<<\n9001158M3306208TUR<<<<<<<<<<<8\nDOGAN<<CAGLA<<<<<<<<<<<<<<<<<");
+  assert.deepEqual([back.fields.lastName, back.fields.firstName, back.fields.motherName], ["Doğan", "Çağla", "Emine"]);
+  assert.deepEqual(datesIn("Doğum O7.O4.l991 — Geçerlilik 2O.1O.2O32"), ["1991-04-07", "2032-10-20"]);
   const saved = applyShot(null, parseScreenshotText("T.C. Kimlik No\n10000000146"), new Set(["idNumber"]), { idNumber: "10000000147" });
   const fix = shotFixes(saved, back);
   assert.ok(fix.has("idNumber"), "the number that passes its check replaces one that fails");

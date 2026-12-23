@@ -20,12 +20,17 @@ export async function makeOfflineBackup(account: Account) {
     sk = (await generateSecretKey()).formatted;
     await saveLocalSecretKey(email, sk, { rememberDevice: true });
   }
+  // v1.2.48: the backup is locked with the key that comes from the master password (vaultRaw), not with a fixed
+  // word that anyone could read in the source. Opening it needs the master password + this device's Secret Key;
+  // the master password's salt is saved in the backup (it is not secret) so it opens fully offline.
+  if (!account.vaultRaw || !account.user.kdfSalt) throw new Error("vault_locked");
   const vk = await generateVaultKeyV2();
   const live = account.items.filter((i) => !i.deletedAt);
   const envelope = await createSelfContainedOfflineBackup({
     uid: account.user.id || email,
     email,
-    pin: "local-snapshot",
+    pin: account.vaultRaw,
+    masterKdfSalt: account.user.kdfSalt,
     secretKey: sk,
     vaultKeyRaw32: vk.raw,
     itemCount: live.length,

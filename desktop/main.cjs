@@ -1125,9 +1125,10 @@ ipcMain.handle("pm169:secret-key-save", (_event, email, key) => {
   const norm = String(email || "").toLowerCase();
   const val = String(key || "");
   if (!norm || !val) return false;
-  store[norm] = safeStorage.isEncryptionAvailable()
-    ? { encrypted: safeStorage.encryptString(val).toString("base64") }
-    : { plain: val };
+  // v1.2.48: never write the Secret Key as plain text. Without the OS key store (DPAPI / Keychain / libsecret)
+  // it stays in memory for this session only.
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  store[norm] = { encrypted: safeStorage.encryptString(val).toString("base64") };
   writeSecretKeyStore(store);
   return true;
 });
@@ -1142,7 +1143,16 @@ ipcMain.handle("pm169:secret-key-read", (_event, email) => {
       return null;
     }
   }
-  return typeof entry.plain === "string" ? entry.plain : null;
+  if (typeof entry.plain !== "string") return null;
+  // v1.2.48: an older plain-text entry is moved into the OS key store the first time it can be.
+  if (safeStorage.isEncryptionAvailable()) {
+    try {
+      const store = readSecretKeyStore();
+      store[String(email || "").toLowerCase()] = { encrypted: safeStorage.encryptString(entry.plain).toString("base64") };
+      writeSecretKeyStore(store);
+    } catch { /* keep the old entry */ }
+  }
+  return entry.plain;
 });
 
 ipcMain.handle("pm169:secret-key-clear", (_event, email) => {

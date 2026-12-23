@@ -10,18 +10,18 @@ let passed = 0;
 function check(name: string, fn: () => void) { fn(); passed += 1; console.log(`  [PASS] ${passed}. ${name}`); }
 
 check("Clean titles: the site's own name first", () => {
-  assert.equal(cleanTitle("Örnek Ürün 123 - Vatan Bilgisayar", "https://www.vatanbilgisayar.com/x"), "Vatan Bilgisayar");
-  assert.equal(cleanTitle("User Login | DROPBOX", "https://dropbox.com/account/login"), "DROPBOX");
-  assert.equal(cleanTitle("Authenticate to GitLab", "https://id.gitlab.com/login"), "GitLab");
-  assert.equal(cleanTitle("Spotify -", "https://spotify.com"), "Spotify");
-  assert.equal(cleanTitle("Netflix", "https://netflix.com"), null);
-  assert.equal(cleanTitle("Örnek - Deneme Sunucusu", "https://order.hosting-example.com/"), null);
+  assert.equal(cleanTitle("Kablosuz Kulaklik X200 Siyah - Ornek Market", "https://www.ornekmarket.com/x"), "Ornek Market");
+  assert.equal(cleanTitle("User Login | ACMEPAY", "https://acmepay.com/account/login"), "ACMEPAY");
+  assert.equal(cleanTitle("Authenticate to Examplesoft", "https://id.examplesoft.com/login"), "Examplesoft");
+  assert.equal(cleanTitle("Ornekai -", "https://ornekai.ai"), "Ornekai");
+  assert.equal(cleanTitle("Resimci", "https://resimci.ai"), null);
+  assert.equal(cleanTitle("Arşivim - Sanat Sunucusu", "https://order.ornekhosting.com/"), null);
   assert.equal(hostBrand("https://www.turkiye.gov.tr/x"), "turkiye");
-  assert.equal(decodeEntities("Örnek&apos;te"), "Örnek'te");
+  assert.equal(decodeEntities("Cam4&apos;te"), "Cam4'te");
 });
 
 check("Auto-category: whole words only, adult sites never categorized", () => {
-  assert.equal(suggestCategory(rec("Onlyfans&apos;te örnek kayıt", "https://onlyfans.com/x")), null);
+  assert.equal(suggestCategory(rec("Cam4&apos;te Ornekyayin Kamerası", "https://tr.cam4.com/x")), null);
   assert.equal(suggestCategory(rec("Finans portalı", "https://ornek-xyz.com")), null);
   assert.equal(suggestCategory(rec("İş Bankası", "")), "Banka / Finans");
   assert.equal(suggestCategory(rec("TP-Link router", "")), "Wi-Fi / Cihaz");

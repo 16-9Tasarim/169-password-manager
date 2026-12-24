@@ -20,7 +20,7 @@ import {
   wrapKeyFor,
   wrapPrivate,
 } from "@/client/crypto";
-import { clearBioWrap, hasBioWrap, idbGet, idbKeys, idbSet, saveBioWrap, saveCredential, saveDeviceWrap, savePinWrap, unlockBioWrap, unlockDevice, unlockPin, wipeAccount, clearEkipRemember, saveEkipRemember, loadEkipRemember, hasEkipRemember } from "@/client/idb";
+import { clearBioWrap, hasBioWrap, storedBioKey, idbGet, idbKeys, idbSet, saveBioWrap, saveCredential, saveDeviceWrap, savePinWrap, unlockBioWrap, unlockDevice, unlockPin, wipeAccount, clearEkipRemember, saveEkipRemember, loadEkipRemember, hasEkipRemember } from "@/client/idb";
 import { createVaultJob, updateVaultJobProgress, type VaultJob, type VaultJobKind } from "@/client/bulkVault";
 import { dispatchDueNotifications } from "@/client/notifications";
 import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
@@ -2272,9 +2272,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // so the record comes back here (the next Hello unlock re-registers the face / PIN once).
       // Turning Hello off (disableBiometric) and signing out (wipeAccount) delete the Windows secret too, so neither comes back here.
       if (!(await hasBioWrap(email)) && !secret) return;
-      const row = await idbGet<{ bioKey?: string }>("remember", email);
+      const kept = await storedBioKey(email); // v1.2.57: may be locked to the browser session
       if (secret) await saveBioWrap(email, vaultRaw, token, secret);
-      else if (row?.bioKey) await saveBioWrap(email, vaultRaw, token, row.bioKey);
+      else if (kept) await saveBioWrap(email, vaultRaw, token, kept, true);
     } catch {
       /* Hello stays as it was; it can still be turned on in Settings */
     }
@@ -2388,10 +2388,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       } else {
         const row = await idbGet<{ credentialId?: string; bioKey?: string }>("remember", email);
         const desktopSecret = windowsDesktop() ? await readDesktopBioSecret(email) : "";
+        // v1.2.57: in a browser tab the Hello key lasts until the browser closes; afterwards the master password opens once.
+        if (!desktopSecret && !(await storedBioKey(email))) throw new Error("biometric_session_ended");
         if (!row?.credentialId) {
           // Enrolled by an older desktop build (DPAPI secret saved, but no WebAuthn credential yet):
           // create the platform credential now, which shows the Windows Hello prompt once.
-          if (!desktopSecret && !row?.bioKey) throw new Error("biometric_unenrolled");
+          if (!desktopSecret && !(await storedBioKey(email))) throw new Error("biometric_unenrolled");
           if (!(await biometricAvailable())) throw new Error("biometric_unavailable");
           const account = findAccount(email);
           const credentialId = await enrollBiometric(account?.user.email || email, account?.user.displayLabel || email);

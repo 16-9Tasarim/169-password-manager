@@ -5941,7 +5941,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.54/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.57/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

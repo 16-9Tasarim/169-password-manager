@@ -7,6 +7,20 @@ const path = require("node:path");
 const { spawn, execFileSync } = require("node:child_process");
 
 const MANIFEST_URL = "https://your-firebase-project.web.app/updates/latest.json";
+// v1.2.57: latest.json is signed with our own Ed25519 key (kept off the web site and out of the source). The app installs
+// only what a correctly signed list names, so a hijacked web site alone cannot push a fake update. Public key only.
+const SIGNATURE_URL = `${MANIFEST_URL}.sig`;
+const UPDATE_PUBLIC_KEYS = ["MCowBQYDK2VwAyEAQPekbWp26kNSm4R8Oc3PzrexwKEcPnW90fF6Tdwej/A="];
+
+function signedBy(raw, sigText, keys = UPDATE_PUBLIC_KEYS) {
+  try {
+    const sig = Buffer.from(String(sigText || "").trim(), "base64");
+    if (sig.length !== 64) return false;
+    return keys.some((spki) => crypto.verify(null, raw, crypto.createPublicKey({ key: Buffer.from(spki, "base64"), format: "der", type: "spki" }), sig));
+  } catch {
+    return false;
+  }
+}
 
 function fetchBuffer(url, redirects = 0) {
   return new Promise((resolve, reject) => {
@@ -112,7 +126,11 @@ function newer(remote, local) {
 
 async function readManifest() {
   const raw = await fetchBuffer(MANIFEST_URL);
-  return JSON.parse(raw.toString("utf8"));
+  const manifest = JSON.parse(raw.toString("utf8"));
+  const sig = await fetchBuffer(`${SIGNATURE_URL}?v=${encodeURIComponent(String(manifest?.webBuildId || ""))}`).catch(() => Buffer.alloc(0));
+  // Non-enumerable: the flag never travels to the page with the manifest.
+  Object.defineProperty(manifest, "signed", { value: signedBy(raw, sig.toString("utf8")), enumerable: false });
+  return manifest;
 }
 
 function zipPath() {
@@ -129,6 +147,7 @@ function packageFor(manifest) {
 }
 
 function hasPackageFor(manifest) {
+  if (manifest?.signed !== true) return false; // v1.2.57: unsigned or tampered list: offer nothing
   if (process.platform !== "darwin") return true;
   const entry = packageFor(manifest);
   return Boolean(entry?.url && entry?.sha256);
@@ -193,6 +212,7 @@ function extractMacDmg(zipFile, destDmg) {
 }
 
 async function downloadAndVerify(manifest, onProgress) {
+  if (manifest?.signed !== true) throw new Error("update_signature");
   const entry = packageFor(manifest);
   if (!entry?.url || !entry?.sha256) throw new Error("update_missing");
   const isMac = process.platform === "darwin";
@@ -219,4 +239,4 @@ function installAndRelaunch(dest) {
   installer.unref();
 }
 
-module.exports = { downloadFile, readManifest, newer, hasPackageFor, packageVersion, downloadAndVerify, installAndRelaunch, installerPath, zipPath };
+module.exports = { signedBy, UPDATE_PUBLIC_KEYS, downloadFile, readManifest, newer, hasPackageFor, packageVersion, downloadAndVerify, installAndRelaunch, installerPath, zipPath };

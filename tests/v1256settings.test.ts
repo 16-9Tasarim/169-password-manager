@@ -20,3 +20,15 @@ console.log("v1.2.56 settings: 5/5 passed");
   assert.ok(view.includes("ext-outdated-") && view.includes("ext-refreshed-"));
   console.log("v1.2.56 extension refresh: ok");
 }
+
+// v1.2.57: signed update list; browser-tab copies locked to the browser session.
+{
+  const upd = readFileSync(new URL("../desktop/updater.cjs", import.meta.url), "utf8");
+  const meta = readFileSync(new URL("../scripts/write-update-meta.mjs", import.meta.url), "utf8");
+  const idb = readFileSync(new URL("../src/client/idb.ts", import.meta.url), "utf8");
+  assert.ok(upd.includes('if (manifest?.signed !== true) return false;') && upd.includes('if (manifest?.signed !== true) throw new Error("update_signature")'));
+  assert.ok(meta.includes('"latest.json.sig"') && meta.includes("PM169_ALLOW_UNSIGNED") && !meta.includes("BEGIN PRIVATE KEY"));
+  assert.ok(idb.includes("webSession: Boolean(wsKey)") && idb.includes("row.webSession ? await webSessionKey(false)"));
+  assert.ok(idb.includes("bioKey: external || sealedKey ? \"\" : raw"), "browser Hello key not stored in clear");
+  console.log("v1.2.57 signed updates + browser session lock: ok");
+}

@@ -1,4 +1,5 @@
 import { phoneBioRemove } from "@/native/phoneBio";
+import { isPlainWebTab } from "@/client/settings";
 
 const DB = "pm169";
 
@@ -17,7 +18,43 @@ type Remember = {
   bioIv?: string;
   bioCt?: string;
   bioKey?: string;
+  /** v1.2.57: plain browser tab: the copy is locked with a key that lives only until the browser closes. */
+  webSession?: boolean;
+  bioKeyIv?: string;
+  bioKeyCt?: string;
 };
+
+// v1.2.57: in a plain browser tab (not the desktop app, not the phone app, not a home-screen web app) the remembered vault
+// copy and the browser Hello key are locked with a random key kept in a session cookie. The browser drops that cookie when
+// it closes, so what stays on disk can no longer be opened: the next visit asks for the master password once.
+const WS_COOKIE = "pm169ws";
+function readWsCookie() {
+  try {
+    const hit = document.cookie.split("; ").find((c) => c.startsWith(`${WS_COOKIE}=`));
+    return hit ? decodeURIComponent(hit.slice(WS_COOKIE.length + 1)) : "";
+  } catch {
+    return "";
+  }
+}
+export async function webSessionKey(create: boolean): Promise<CryptoKey | null> {
+  if (typeof document === "undefined" || !isPlainWebTab()) return null;
+  let raw = readWsCookie();
+  if (!raw && create) {
+    const made = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${WS_COOKIE}=${encodeURIComponent(made)}; path=/; SameSite=Strict${secure}`; // no expiry = until the browser closes
+    raw = readWsCookie();
+    if (raw !== made) return null;
+  }
+  if (!raw) return null;
+  try {
+    const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+    if (bytes.length !== 32) return null;
+    return await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } catch {
+    return null;
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -103,14 +140,16 @@ async function osDeviceKey(id: string, create: boolean): Promise<CryptoKey | nul
 
 export async function saveDeviceWrap(email: string, vaultRaw: string, token: string) {
   const osKey = await osDeviceKey(email, true);
-  const deviceKey = osKey ?? (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
+  const wsKey = osKey ? null : await webSessionKey(true);
+  const deviceKey = osKey ?? wsKey ?? (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
   const vault = await encryptWith(deviceKey, vaultRaw);
   const session = await encryptWith(deviceKey, token);
   const prev = (await idbGet<Remember>("remember", email)) || {};
   await idbSet("remember", email, {
     ...prev,
-    deviceKey: osKey ? undefined : deviceKey,
+    deviceKey: osKey || wsKey ? undefined : deviceKey,
     sealed: Boolean(osKey),
+    webSession: Boolean(wsKey),
     vaultIv: vault.iv,
     vaultCt: vault.ct,
     tokenIv: session.iv,
@@ -121,7 +160,7 @@ export async function saveDeviceWrap(email: string, vaultRaw: string, token: str
 export async function unlockDevice(email: string) {
   const row = await idbGet<Remember>("remember", email);
   if (!row?.vaultIv || !row.vaultCt || !row.tokenIv || !row.tokenCt) return null;
-  const key = row.sealed ? await osDeviceKey(email, false) : row.deviceKey;
+  const key = row.sealed ? await osDeviceKey(email, false) : row.webSession ? await webSessionKey(false) : row.deviceKey;
   if (!key) return null;
   const vaultRaw = await decryptWith(key, row.vaultIv, row.vaultCt);
   const token = await decryptWith(key, row.tokenIv, row.tokenCt);
@@ -156,20 +195,40 @@ export async function hasPin(email: string) {
   return Boolean(row?.pinCt);
 }
 
-export async function saveBioWrap(email: string, vaultRaw: string, token: string, deviceSecret?: string) {
+/** deviceSecret: a key the OS keeps (Windows Hello / DPAPI), not stored here. keepKey: deviceSecret is the browser key read
+ *  back from this row (renewal), so it is stored again. */
+export async function saveBioWrap(email: string, vaultRaw: string, token: string, deviceSecret?: string, keepKey = false) {
   const raw = deviceSecret || btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   const keyBytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
   const box = await encryptWith(key, JSON.stringify({ vaultRaw, token }));
   const prev = (await idbGet<Remember>("remember", email)) || {};
-  await idbSet("remember", email, { ...prev, bioIv: box.iv, bioCt: box.ct, bioKey: deviceSecret ? "" : raw });
+  const external = Boolean(deviceSecret) && !keepKey;
+  const wsKey = external ? null : await webSessionKey(true);
+  const sealedKey = wsKey ? await encryptWith(wsKey, raw) : null;
+  await idbSet("remember", email, {
+    ...prev, bioIv: box.iv, bioCt: box.ct,
+    bioKey: external || sealedKey ? "" : raw,
+    bioKeyIv: sealedKey?.iv || "", bioKeyCt: sealedKey?.ct || "",
+  });
   return raw;
+}
+
+/** The browser Hello key stored for this account ("" when none or when the browser session that locked it ended). */
+export async function storedBioKey(email: string): Promise<string> {
+  const row = await idbGet<Remember>("remember", email);
+  if (row?.bioKeyIv && row.bioKeyCt) {
+    const key = await webSessionKey(false);
+    if (!key) return "";
+    try { return await decryptWith(key, row.bioKeyIv, row.bioKeyCt); } catch { return ""; }
+  }
+  return row?.bioKey || "";
 }
 
 export async function unlockBioWrap(email: string, deviceSecret: string) {
   const row = await idbGet<Remember>("remember", email);
   if (!row?.bioIv || !row.bioCt) return null;
-  const secret = deviceSecret || row.bioKey || "";
+  const secret = deviceSecret || (await storedBioKey(email));
   if (!secret) return null;
   const keyBytes = Uint8Array.from(atob(secret), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey("raw", keyBytes, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -189,6 +248,8 @@ export async function clearBioWrap(email: string) {
   delete next.bioIv;
   delete next.bioCt;
   delete next.bioKey;
+  delete next.bioKeyIv;
+  delete next.bioKeyCt;
   delete next.credentialId;
   await idbSet("remember", email, next);
 }

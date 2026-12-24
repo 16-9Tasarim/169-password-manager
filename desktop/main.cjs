@@ -7,7 +7,7 @@ const { isValidBridgeHost, isAllowedBridgeOrigin, createBridgePairingManager } =
 const { saveRotatingBackup, listRotatingBackups, readBackupSlot, readLatestBackup, clearRotatingBackups } = require("./offlineBackup.cjs");
 const { writeSecretToClipboard, clearClipboardIfExactMatch } = require("./clipboardGuard.cjs");
 const { createPinAttemptStore } = require("./pinAttempts.cjs");
-const { detectBrowsers, installExtension, macHostManifests, registerChromiumHosts } = require("./extensions.cjs");
+const { detectBrowsers, installExtension, macHostManifests, registerChromiumHosts, refreshInstalledExtensions } = require("./extensions.cjs");
 const { detectBookmarkBrowsers, importBrowserBookmarks, exportBrowserBookmarks } = require("./bookmarks.cjs");
 const { readSavedWifi } = require("./wifiImport.cjs");
 const http = require("node:http");
@@ -883,6 +883,8 @@ app.whenReady().then(async () => {
   startNativeIpcServer();
   startLocalBridge();
   registerChromiumHosts();
+  // v1.2.56: an app-folder extension copy older than the one this app ships is replaced (the browser loads it on restart).
+  try { refreshInstalledExtensions(); } catch { /* best effort */ }
   if (mac.isMac) mac.refreshBrowserHosts(macHostManifests());
   await clearCacheOnVersionChange().catch(() => undefined);
   // Always drop stale HTTP/SW caches on embedded startup. Never touch indexdb/localstorage

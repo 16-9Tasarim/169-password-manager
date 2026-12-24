@@ -33,7 +33,8 @@ assert.ok(modal.length > 0 && !modal.includes('inputMode="numeric"') && modal.in
 
 // 4. E-mail reset: the switch shows the stored state, and «off» survives the next unlock.
 const card = read("src/ui/CryptoV2SecurityCard.tsx");
-assert.ok(card.includes("readEmailRecovery(email)") && !card.includes("Varsayılan: KAPALI"));
+// v1.2.55: the stored state comes from the on/off flag (the key copy itself opens only in a reset window)
+assert.ok(card.includes("readEmailRecoveryOn(email)") && !card.includes("Varsayılan: KAPALI"));
 assert.ok(state.includes("user.secretKeyVersion !== 2 && !secrets.emailResetOff"));
 // 5. Scanning: iOS closes an app that opens the camera without this text; Android gets its own camera button.
 assert.ok(read("ios/App/App/Info.plist").includes("<key>NSCameraUsageDescription</key>"));

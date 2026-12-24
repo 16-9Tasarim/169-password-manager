@@ -129,7 +129,7 @@ linux:
   icon: desktop/build/icon.png
   category: Utility
   maintainer: 169
-  synopsis: Zero-knowledge multi-account password manager
+  synopsis: Multi-account password manager with on-device encryption
   description: 169 Password Manager for Linux x64 and ARM64, including NVIDIA DGX Spark (DGX OS / Ubuntu ARM64).
   target:
     - target: AppImage

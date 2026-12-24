@@ -39,3 +39,6 @@ const built = spawnSync("npx", ["next", "build"], {
 await restore(apiHold, apiDir);
 await restore(middlewareHold, middleware);
 if (built.status !== 0) process.exit(built.status || 1);
+// v1.2.55: the CSP lists the hashes of exactly the inline scripts this build ships (scripts/csp-hashes.mjs).
+const csp = spawnSync("node", ["scripts/csp-hashes.mjs", root], { cwd: root, stdio: "inherit" });
+if (csp.status !== 0) process.exit(csp.status || 1);

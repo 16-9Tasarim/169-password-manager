@@ -113,7 +113,36 @@ export const DEFAULT_SETTINGS: DeviceSettings = {
 
 const KEY = "pm169-device";
 
+/** v1.2.55: a plain browser tab (not the desktop app, not the phone app, not a home-screen web app). */
+export function isPlainWebTab() {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as { desktopBridge?: unknown; pm169Desktop?: unknown; Capacitor?: { isNativePlatform?: () => boolean }; navigator: Navigator & { standalone?: boolean } };
+  if (w.desktopBridge || w.pm169Desktop || w.Capacitor?.isNativePlatform?.()) return false;
+  try { if (window.matchMedia?.("(display-mode: standalone)").matches || w.navigator.standalone) return false; } catch { /* ignore */ }
+  return true;
+}
+
+const WEB_LOCK_KEY = "pm169.webLock155";
+/** v1.2.55: in a browser tab the vault locks after 1 hour without use (once; a later choice in Settings stays). The
+ *  desktop and phone apps keep «until the device restarts». */
+function webDefaultLock(settings: DeviceSettings): DeviceSettings {
+  try {
+    if (!isPlainWebTab() || localStorage.getItem(WEB_LOCK_KEY) === "1") return settings;
+    localStorage.setItem(WEB_LOCK_KEY, "1");
+    if (settings.autoLockMode !== "until_device_restart") return settings;
+    const next = { ...settings, autoLockMode: "idle" as const, autoLockMinutes: 60, lockOnSleep: false };
+    localStorage.setItem(KEY, JSON.stringify(next));
+    return next;
+  } catch {
+    return settings;
+  }
+}
+
 export function loadSettings(): DeviceSettings {
+  return webDefaultLock(readSettings());
+}
+
+function readSettings(): DeviceSettings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULT_SETTINGS, memoTemplates: [...BUILTIN_TEMPLATES] };

@@ -15,6 +15,7 @@ import { BUILTIN_TEMPLATES } from "@/client/settings";
 import { noteUse, topUsed } from "@/client/usage";
 import { wifiQrText } from "@/client/wifiQr";
 import { OtherComputerGuide, SecretKeyCard } from "@/ui/SecretKeyCard";
+import { PasswordSecurityCard } from "@/ui/PasswordSecurityCard";
 import { addressText, CUSTOM_KEY, moveField, parseCustomFields, serializeCustomFields, type CustomField } from "@/client/customFields";
 import { DevicesView, DeviceWatch, PublicLeftovers, PublicModeToggle, PublicSession, wipeThisComputer } from "@/ui/DevicesView";
 import { AccountTag, ScopeBar, accountName, setAccountNick } from "@/ui/accountScope";
@@ -2163,6 +2164,18 @@ function ResetModal() {
   // v1.2.30: e-mail link → Firebase's page sets a temporary password → typed here proves the e-mail, then the new master password.
   const [linkStep, setLinkStep] = useState(Boolean(offer?.fromLink));
   const [linkPass, setLinkPass] = useState("");
+  const [oldPass, setOldPass] = useState("");
+  // v1.2.55: 1-hour wait before an e-mail reset may go on (the rules hold the key copy back until then).
+  const [now, setNow] = useState(() => Date.now());
+  const waitUntil = offer?.waitUntil || 0;
+  useEffect(() => {
+    if (!waitUntil) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [waitUntil]);
+  const waiting = Boolean(waitUntil && now < waitUntil);
+  const left = Math.max(0, waitUntil - now);
+  const leftText = `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`;
   useEffect(() => {
     setEmail(offer?.email || "");
     setVerified(Boolean(offer?.oobCode || offer?.verified));
@@ -2175,8 +2188,8 @@ function ResetModal() {
       <div className="modal stack" style={{ position: "relative" }}>
         <ModalCloseBtn onClose={() => v.clearReset()} />
         <div className="brand"><BrandMark /><strong>{v.t("app.name")}</strong></div>
-        <h2>{v.t("auth.resetTitle")}</h2>
-        {!(offer.fromLink && !verified) && <p className="muted">{v.t("auth.resetHint")}</p>}
+        <h2>{v.t(offer.undo ? "auth.undoTitle" : "auth.resetTitle")}</h2>
+        {offer.undo ? <p className="muted" data-testid="undo-text">{v.t("auth.undoText")}</p> : !(offer.fromLink && !verified) && <p className="muted">{v.t("auth.resetHint")}</p>}
         <IconField icon={<Mail size={14} strokeWidth={1.75} />} label={v.t("auth.email")}>
           <div className="input-wrap"><Mail /><input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></div>
         </IconField>
@@ -2194,8 +2207,24 @@ function ResetModal() {
           </div>
         )}
         {!verified && <button className="ghost" onClick={() => void v.verifyResetGoogle(email).then((next) => { setEmail(next); setVerified(true); }).catch(() => undefined)}>{v.t("auth.resetGoogle")}</button>}
-        {verified && <p className="reset-verified" data-testid="reset-verified">✓ {v.t("auth.resetVerified")}</p>}
-        {verified && (
+        {verified && !waiting && !offer.undo && <p className="reset-verified" data-testid="reset-verified">✓ {v.t(waitUntil ? "auth.resetWaitReady" : "auth.resetVerified")}</p>}
+        {verified && waiting && !offer.undo && (
+          <div className="reset-wait stack" data-testid="reset-wait">
+            <strong className="row" style={{ gap: 8 }}><Clock3 size={18} />{v.t("auth.resetWaitTitle")}</strong>
+            <div className="reset-wait-clock" data-testid="reset-wait-left"><small>{v.t("auth.resetWaitLeft")}</small><b>{leftText}</b></div>
+            <p className="muted" style={{ margin: 0 }}>{v.t("auth.resetWaitText")}</p>
+          </div>
+        )}
+        {verified && offer.undo && (
+          <>
+            <IconField icon={<Lock size={14} strokeWidth={1.75} />} label={v.t("auth.undoOld")}>
+              <input type="password" data-testid="undo-old-pass" value={oldPass} onChange={(e) => setOldPass(e.target.value)} autoComplete="current-password"
+                onKeyDown={(e) => { if (e.key === "Enter" && oldPass) void v.undoEmailReset(email, oldPass).catch(() => undefined); }} />
+            </IconField>
+            <button className="primary" data-testid="undo-apply" disabled={!oldPass} onClick={() => void v.undoEmailReset(email, oldPass).catch(() => undefined)}>{v.t("auth.undoAction")}</button>
+          </>
+        )}
+        {verified && !waiting && !offer.undo && (
           <>
             <IconField icon={<Lock size={14} strokeWidth={1.75} />} label={v.t("auth.resetNew")}>
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
@@ -2206,8 +2235,9 @@ function ResetModal() {
             <button className="primary" onClick={() => void v.finishEmailReset(email, password, confirm, offer.oobCode).catch(() => undefined)}>{v.t("auth.resetSave")}</button>
           </>
         )}
-        <button className="ghost" onClick={() => setShowCode((open) => !open)}>{v.t("auth.resetCodeFallback")}</button>
-        {showCode && (
+        {!offer.undo && <button className="ghost" onClick={() => setShowCode((open) => !open)}>{v.t("auth.resetCodeFallback")}</button>}
+        {!offer.undo && !verified && <button type="button" className="link-btn" data-testid="undo-open" onClick={() => v.openUndoReset(email)}>{v.t("auth.undoLink")}</button>}
+        {showCode && !offer.undo && (
           <>
             <IconField icon={<KeyRound size={14} strokeWidth={1.75} />} label={v.t("auth.recovery")}>
               <input value={code} onChange={(e) => setCode(e.target.value)} />
@@ -3363,8 +3393,11 @@ function VaultList() {
               </button>
             )}
             {active && chips.none > 0 && autoCount > 0 && (
-              <button type="button" className="cat-chip auto" data-testid="cat-chip-auto" onClick={() => setAutoOpen(true)}>
-                <Sparkles size={14} />{en ? "Auto-categorize" : "Otomatik kategorile"}<span className="cat-chip-n">{autoCount}</span>
+              <button type="button" className="cat-chip auto icon-only" data-testid="cat-chip-auto" onClick={() => setAutoOpen(true)}
+                title={en ? `Auto-categorize (${autoCount} suggestions)` : `Otomatik kategorile (${autoCount} öneri)`}
+                aria-label={en ? `Auto-categorize, ${autoCount} suggestions` : `Otomatik kategorile, ${autoCount} öneri`}>
+                {/* v1.2.56 (the owner): icon + count only; the words show on hover */}
+                <Sparkles size={14} /><span className="cat-chip-n">{autoCount}</span>
               </button>
             )}
             {active && (
@@ -5557,6 +5590,7 @@ function SettingsView() {
             <BiometricSettingsRow active={active} en={en} />
           </section>
 
+          {active && active.source === "local" && <PasswordSecurityCard account={active} />}
           {active && <CryptoV2SecurityCard account={active} />}
           {active && active.source !== "ekip" && active.source !== "demo" && <SecretKeyCard account={active} />}
           <OtherComputerGuide />
@@ -5907,7 +5941,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.53/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.54/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

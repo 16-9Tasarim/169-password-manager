@@ -116,16 +116,81 @@ export function DeviceWatch() {
     return () => { stopped = true; stops.forEach((stop) => stop()); };
   }, [resetKey]);
 
+  // v1.2.55: an e-mail reset request waits 1 hour; every other device of the account can cancel it meanwhile.
+  const [pending, setPending] = useState<{ email: string; atMs: number; device: string } | null>(null);
+  const pendingTold = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!resetKey || isPublicMode()) return;
+    let stopped = false;
+    const stops: (() => void)[] = [];
+    void (async () => {
+      const { watchResetRequest, RESET_OPEN_MS } = await import("@/lib/firebaseVault");
+      for (const pair of resetKey.split(",")) {
+        const email = pair.slice(0, pair.indexOf("|"));
+        try {
+          const stop = await watchResetRequest(pair.slice(pair.indexOf("|") + 1), (row) => {
+            if (stopped) return;
+            const live = row && row.deviceId !== deviceId() && Date.now() < row.atMs + RESET_OPEN_MS && !readSeenPending().includes(`${email}|${row.atMs}`);
+            if (!live) { setPending((cur) => (cur?.email === email ? null : cur)); return; }
+            setPending({ email, atMs: row.atMs, device: row.device });
+            const key = `${email}|${row.atMs}`;
+            if (pendingTold.current.has(key)) return;
+            pendingTold.current.add(key);
+            const isEn = vRef.current.settings.lang === "en";
+            void sendNativeNotification(isEn ? "Master password reset requested" : "Ana şifre sıfırlama isteği", isEn ? `${email} — not you? Open the app and press Cancel.` : `${email} — sen değilsen uygulamayı aç ve «İptal et»e bas.`, `pm169-resetreq-${row.atMs}`);
+          });
+          if (stopped) stop(); else stops.push(stop);
+        } catch { /* offline: seen at the next unlock */ }
+      }
+    })();
+    return () => { stopped = true; stops.forEach((stop) => stop()); };
+  }, [resetKey]);
+
+  if (pending) {
+    const seen = () => {
+      try { window.localStorage.setItem(PENDING_SEEN_KEY, JSON.stringify([...readSeenPending(), `${pending.email}|${pending.atMs}`].slice(-50))); } catch { /* ignore */ }
+      setPending(null);
+    };
+    return <PendingResetAlert en={en} email={pending.email} device={pending.device} atMs={pending.atMs}
+      onCancel={() => void v.cancelPendingReset(pending.email).then(() => setPending(null)).catch(() => undefined)} onMine={seen} />;
+  }
   if (!reset) return null;
   const done = () => {
     try { window.localStorage.setItem(RESET_SEEN_KEY, JSON.stringify([...readSeenResets(), reset.id].slice(-50))); } catch { /* ignore */ }
     setReset(null);
   };
-  return <ResetAlert en={en} email={reset.email} device={reset.device} at={reset.at} onMine={done} onDevices={() => { done(); v.setView("audit"); }} />;
+  return <ResetAlert en={en} email={reset.email} device={reset.device} at={reset.at} onMine={done} onDevices={() => { done(); v.setView("audit"); }} onUndo={() => { done(); v.openUndoReset(reset.email); }} />;
+}
+
+const PENDING_SEEN_KEY = "pm169.resetReqSeen";
+function readSeenPending(): string[] {
+  try { const list = JSON.parse(window.localStorage.getItem(PENDING_SEEN_KEY) || "[]"); return Array.isArray(list) ? list.map(String) : []; } catch { return []; }
+}
+
+/** «Ana şifreni sıfırlama isteği geldi — sen misin?» (v1.2.55) */
+export function PendingResetAlert({ en, email, device, atMs, onCancel, onMine }: { en: boolean; email: string; device: string; atMs: number; onCancel: () => void; onMine: () => void }) {
+  const at = new Date(atMs);
+  const ready = new Date(atMs + 60 * 60 * 1000);
+  const fmt = (d: Date) => d.toLocaleString(en ? "en-GB" : "tr-TR", { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <div className="modal-back key-top-back" data-testid="pending-reset-alert">
+      <div className="modal stack" role="alertdialog" aria-modal="true" aria-labelledby="pending-reset-title" style={{ maxWidth: 460 }}>
+        <strong id="pending-reset-title" className="row" style={{ gap: 8, fontSize: 17 }}><ShieldAlert size={20} />{en ? "Someone asked to reset your master password" : "Ana şifreni sıfırlama isteği geldi"}</strong>
+        <p style={{ margin: 0 }}>{email}<br /><span className="muted">{device || (en ? "Unknown device" : "Bilinmeyen cihaz")} · {fmt(at)}</span></p>
+        <p style={{ margin: 0 }}>{en
+          ? `If this was not you, press Cancel now: someone may be in your e-mail. Without a cancel the reset can go on from ${fmt(ready)}. Then change your e-mail password.`
+          : `Bunu sen yapmadıysan hemen «İptal et»e bas: biri e-postana girmiş olabilir. İptal edilmezse sıfırlama ${fmt(ready)} itibarıyla yapılabilir. Sonra e-posta şifreni değiştir.`}</p>
+        <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <button type="button" className="ghost" data-testid="pending-reset-mine" onClick={onMine}>{en ? "It was me" : "Bendim"}</button>
+          <button type="button" className="primary danger" data-testid="pending-reset-cancel" onClick={onCancel}>{en ? "Cancel the reset" : "İptal et"}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** «Ana şifren e-posta ile sıfırlandı» */
-export function ResetAlert({ en, email, device, at, onMine, onDevices }: { en: boolean; email: string; device: string; at: string; onMine: () => void; onDevices: () => void }) {
+export function ResetAlert({ en, email, device, at, onMine, onDevices, onUndo }: { en: boolean; email: string; device: string; at: string; onMine: () => void; onDevices: () => void; onUndo?: () => void }) {
   return (
     <div className="modal-back key-top-back" data-testid="reset-alert">
       <div className="modal stack" role="alertdialog" aria-modal="true" aria-labelledby="reset-alert-title" style={{ maxWidth: 460 }}>
@@ -135,6 +200,7 @@ export function ResetAlert({ en, email, device, at, onMine, onDevices }: { en: b
           ? "If this was not you, someone can open your e-mail. Change your e-mail password first, then reset your master password again and sign out the devices you do not know."
           : "Bunu sen yapmadıysan biri e-postana girebiliyor demektir. Önce e-posta şifreni değiştir, sonra ana şifreni yeniden sıfırla ve tanımadığın cihazların oturumunu kapat."}</p>
         <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+          {onUndo && <button type="button" className="ghost" data-testid="reset-alert-undo" onClick={onUndo}>{en ? "Not me — undo" : "Ben değilim — geri al"}</button>}
           <button type="button" className="ghost" data-testid="reset-alert-devices" onClick={onDevices}>{en ? "Show my devices" : "Cihazlarımı göster"}</button>
           <button type="button" className="primary" data-testid="reset-alert-mine" onClick={onMine}>{en ? "It was me" : "Bendim"}</button>
         </div>

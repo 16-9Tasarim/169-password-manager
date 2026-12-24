@@ -45,6 +45,60 @@ function copyDir(from, to) {
   }
 }
 
+// v1.2.56: an extension installed from the app's folder (Chrome, Edge, Brave, Opera before the stores) is a copy of the
+// bundled files. The app refreshes that copy at start-up when it ships a newer one; the browser loads it on its next start.
+function manifestVersion(dir) {
+  try {
+    return String(JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")).version || "");
+  } catch {
+    return "";
+  }
+}
+
+function olderVersion(a, b) {
+  const pa = String(a).split(".").map((n) => Number(n) || 0);
+  const pb = String(b).split(".").map((n) => Number(n) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0);
+  }
+  return false;
+}
+
+const refreshedThisRun = new Map(); // browserId -> { from, to }
+
+function refreshInstalledExtensions() {
+  const latest = manifestVersion(path.join(bundledRoot(), "chromium"));
+  if (!latest) return [];
+  const root = userExtRoot();
+  let names = [];
+  try { names = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith("native-messaging") && !d.name.endsWith(".new")).map((d) => d.name); } catch { return []; }
+  const updated = [];
+  for (const name of names) {
+    const dest = path.join(root, name);
+    const have = manifestVersion(dest);
+    if (!have || !olderVersion(have, latest)) continue;
+    const staged = `${dest}.new`;
+    try {
+      fs.rmSync(staged, { recursive: true, force: true });
+      copyDir(path.join(bundledRoot(), "chromium"), staged);
+      fs.rmSync(dest, { recursive: true, force: true });
+      fs.renameSync(staged, dest);
+      refreshedThisRun.set(name, { from: have, to: latest });
+      updated.push({ browserId: name, from: have, to: latest });
+    } catch {
+      fs.rmSync(staged, { recursive: true, force: true });
+    }
+  }
+  return updated;
+}
+
+function extensionState(browserId) {
+  const installed = manifestVersion(path.join(userExtRoot(), browserId));
+  const latest = manifestVersion(path.join(bundledRoot(), "chromium"));
+  const refreshed = refreshedThisRun.get(browserId) || null;
+  return { extInstalled: installed, extLatest: latest, extOutdated: Boolean(installed && latest && olderVersion(installed, latest)), extRefreshed: refreshed };
+}
+
 function firstExisting(candidates) {
   return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || "";
 }
@@ -81,6 +135,7 @@ function detectBrowsers() {
     name,
     path: found || "",
     installed: Boolean(found && (process.platform === "darwin" ? fs.existsSync(found) : true)),
+    ...(id === "firefox" || id === "tor" || id === "safari" ? {} : extensionState(id)),
   }));
 }
 
@@ -227,4 +282,4 @@ function registerChromiumHosts() {
   }
 }
 
-module.exports = { detectBrowsers, installExtension, macHostManifests, registerChromiumHosts, HOST_NAME, CHROME_ID, CHROME_STORE_ID, EDGE_STORE_ID, CHROMIUM_IDS, CHROME_STORE_LIVE, CHROME_STORE_URL, STORE_BROWSERS };
+module.exports = { refreshInstalledExtensions, olderVersion, detectBrowsers, installExtension, macHostManifests, registerChromiumHosts, HOST_NAME, CHROME_ID, CHROME_STORE_ID, EDGE_STORE_ID, CHROMIUM_IDS, CHROME_STORE_LIVE, CHROME_STORE_URL, STORE_BROWSERS };

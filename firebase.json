@@ -5,39 +5,81 @@
   "hosting": {
     "site": "your-firebase-project",
     "public": "out",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
     "cleanUrls": true,
     "trailingSlash": false,
     "rewrites": [
-      { "source": "**", "destination": "/index.html" }
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
     ],
     "headers": [
       {
         "source": "**",
         "headers": [
-          { "key": "Cache-Control", "value": "no-cache" },
-          { "key": "X-Frame-Options", "value": "DENY" },
-          { "key": "X-Content-Type-Options", "value": "nosniff" },
-          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-          { "key": "X-DNS-Prefetch-Control", "value": "off" },
-          { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=()" },
-          { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
-          { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" },
-          { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          },
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "X-DNS-Prefetch-Control",
+            "value": "off"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(), microphone=(), geolocation=(), payment=()"
+          },
+          {
+            "key": "X-Robots-Tag",
+            "value": "noindex, nofollow"
+          },
+          {
+            "key": "Cross-Origin-Opener-Policy",
+            "value": "same-origin-allow-popups"
+          },
+          {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=31536000; includeSubDomains"
+          },
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://icons.duckduckgo.com https://*.googleusercontent.com https://www.google.com https://*.gstatic.com; font-src 'self'; connect-src 'self' https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com wss://*.firebaseio.com; worker-src 'self'; manifest-src 'self'; frame-src 'self' https://your-firebase-project.firebaseapp.com https://your-team-firebase-project.firebaseapp.com https://accounts.google.com https://*.google.com https://*.firebaseapp.com https://apis.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+            "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://apis.google.com https://accounts.google.com https://www.gstatic.com 'sha256-0p5YrBMb8NgzRKYYRtu7svCFr0eAitljNO6+iS+Xtxw=' 'sha256-2WhZJ2t60cwHUIdJg9wUciLaXh4f6PXbeXj0PpBAaiM=' 'sha256-9kkOKtmljncjTLrpzZBY0vQE9+EEZ7yp8EHBlWJYBRs=' 'sha256-BwN9Aq0bgC8Dw8gp7bjVNq86giLk7tsCv3qfZELl/98=' 'sha256-DcGgAjuJoAL5nl5LEj5PfyCEn4bV4Gj99YMcOXJ0OAM=' 'sha256-J14T+Ov3uVF3740ExOzB7Ocv3yePb+p18+w37hg9lTg=' 'sha256-Kr2O1yrebtwMT6lOpR3eUHX5EVXYTlk16Z8AwpocuQA=' 'sha256-LugEszGK3pYg6cKZOO7btCwZHpesCedv3BnEVkDXkdU=' 'sha256-LzNeOO3ptcvMSDwdGI2ovI+45y2qHo4RLcA5qsEKUcg=' 'sha256-MyX7ueybyWwC0Z8xuvGYgNSe9ZoeqFNxQfrWphO8skg=' 'sha256-NbHx/R6id++PUQVrIVLTnS3L/RG/71tVEQmQp3cce9w=' 'sha256-OBTN3RiyCV4Bq7dFqZ5a2pAXjnCcCYeTJMO2I/LYKeo=' 'sha256-R4tVefNEitZRS21/R+qyHPzhostxfP8u8T66C52NWrE=' 'sha256-RE0qWhy526K0+Tw1Zy6dh4jVanLyI3SB/U0+1iE7gNY=' 'sha256-TDEBYDu2G5gKUdiPWW9cOS0SEiJh4/nLTzpYQsMO2DA=' 'sha256-USWVyiTGWu92ABhYuC4LbsLW0KTED9JX9VN89fd10Uc=' 'sha256-UwulSzPImZpjRpp6YIlJ9qy7Sz2Uc+Xo859Kb3Jbw8A=' 'sha256-VVY5kB8fNIUCVjvg2MxV9G8S0+9XdOqfV85rK3EIhAw=' 'sha256-YX9rscM08aMaBvGWD58fr7i6FMBD05IP3QzCF/2vobA=' 'sha256-YubgSnWiQ5EU0L0Ii0sMSZCq78LlKqhd82VVj37ue68=' 'sha256-bg+CWjI8RppcgHYH6RuW4z4OnLAUEUPDXRoYUo9Tyok=' 'sha256-d2M27QgmgtSodtYiOR3mjbywoBPlmfwNPemcgY7p94U=' 'sha256-e6qtZmT96FO3WKJEdWLWBbqd8kPvTLOIi5nl5nhWRNQ=' 'sha256-eBhAQ7+GXrneS8uc2f7FDJb/sKvtoHYXnDu2d4iY61Q=' 'sha256-i/k9dNlim2bw/P4uBE6H5TkwSixGtVIyDp1QCZNZnrE=' 'sha256-iMRw9vvJ2NvSFtWNQGdMKsZ9cdJ99K2HW8Uhq6lKcyU=' 'sha256-jUVNpd5Jkj6/esZMgBK9GyiTVIk6HYejeQaAhEqul4U=' 'sha256-lT4PMZhxiXEXWwGp0NdOdpy+2oJTC9vx+K6/YoLa4yY=' 'sha256-lb/jL2OO8W6qB2bIrFFsyJRqxHgBScscqdcsU18e/M0=' 'sha256-ozca7YJK3CV/mkHNEGOSEtDdNyJ8qZNyOdWB/De0FTs=' 'sha256-q7UDso8MW+cqb/UB7/hgkfYcfhvKKHo1uTN0XHfUG54=' 'sha256-qBQ7RdQKJEJuW7Fj1MbGjDbF6lnRdfu+KV0V4A5MTRg=' 'sha256-vF+8Ink91x83cVmOxL7JQgjyJVg4sXRNatB+CDHvtAs=' 'sha256-vYkMlc33aLYmrNCCWjc+fe5fHr27XQg6mbC/ZSwDejg=' 'sha256-xXQ3HdMeT4hFcFgy4knuv8md7c2FzQwugJyMLSWfUCY=' 'sha256-xz80fPjhAczg/tByXnm3xfZrdAUWODPmQtD4solyj1c=' 'sha256-zvFimt4VK/K3D+l/6R6iJczCSRP7+FUGzLdFIrVYJmc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://icons.duckduckgo.com https://*.googleusercontent.com https://www.google.com https://*.gstatic.com; font-src 'self'; connect-src 'self' https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com wss://*.firebaseio.com; worker-src 'self'; manifest-src 'self'; frame-src 'self' https://your-firebase-project.firebaseapp.com https://your-team-firebase-project.firebaseapp.com https://accounts.google.com https://*.google.com https://*.firebaseapp.com https://apis.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
           }
         ]
       },
       {
         "source": "**/*.xpi",
-        "headers": [{ "key": "Content-Type", "value": "application/x-xpinstall" }]
+        "headers": [
+          {
+            "key": "Content-Type",
+            "value": "application/x-xpinstall"
+          }
+        ]
       },
       {
         "source": "/_next/static/**",
         "headers": [
-          { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=31536000, immutable"
+          }
         ]
       }
     ]

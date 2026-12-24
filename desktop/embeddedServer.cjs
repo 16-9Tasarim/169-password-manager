@@ -1,6 +1,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
 
 const DEFAULT_EMBEDDED_PORT = 16948;
 
@@ -45,6 +46,34 @@ function securityHeaders(extra = {}) {
     "cache-control": "no-store",
     ...extra,
   };
+}
+
+// v1.2.55: like the web site (scripts/csp-hashes.mjs), the pages are served with the SHA-256 of their own inline
+// scripts in script-src, so current Chromium ignores 'unsafe-inline' and runs only those.
+function inlineScriptHashes(rootDir) {
+  const hashes = new Set();
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      const stat = fs.statSync(full);
+      if (stat.isDirectory()) walk(full);
+      else if (name.endsWith(".html")) {
+        const html = fs.readFileSync(full, "utf8");
+        for (const m of html.matchAll(/<script(?![^>]*\bsrc\s*=)([^>]*)>([\s\S]*?)<\/script>/gi)) {
+          const type = (/\btype\s*=\s*["']?([^"'\s>]+)/i.exec(m[1]) || [])[1];
+          if (type && !["text/javascript", "module", "application/javascript"].includes(type.toLowerCase())) continue;
+          hashes.add(`'sha256-${crypto.createHash("sha256").update(m[2], "utf8").digest("base64")}'`);
+        }
+      }
+    }
+  };
+  try { walk(rootDir); } catch { /* serve with the plain policy */ }
+  return hashes;
+}
+
+function cspWithHashes(csp, hashes) {
+  if (!hashes.size) return csp;
+  return csp.replace(/script-src([^;]*)/, (_all, list) => `script-src ${[...list.trim().split(/\s+/).filter(Boolean), ...[...hashes].sort()].join(" ")}`);
 }
 
 function isAllowedEmbeddedHost(hostHeader, port) {
@@ -97,6 +126,7 @@ function startEmbeddedServer({ rootDir, port = DEFAULT_EMBEDDED_PORT, host = "12
       return;
     }
     const resolvedRoot = path.resolve(rootDir);
+    const pageCsp = cspWithHashes(STRICT_CSP, inlineScriptHashes(resolvedRoot));
     const server = http.createServer((req, res) => {
       const addr = server.address();
       const activePort = typeof addr === "object" && addr ? addr.port : port;
@@ -120,7 +150,7 @@ function startEmbeddedServer({ rootDir, port = DEFAULT_EMBEDDED_PORT, host = "12
       }
       const ext = path.extname(resolved.file).toLowerCase();
       const mime = MIME_TYPES[ext] || "application/octet-stream";
-      res.writeHead(200, securityHeaders({ "content-type": mime }));
+      res.writeHead(200, securityHeaders({ "content-type": mime, "content-security-policy": pageCsp }));
       if (req.method === "HEAD") {
         res.end();
         return;
@@ -153,6 +183,8 @@ function startEmbeddedServer({ rootDir, port = DEFAULT_EMBEDDED_PORT, host = "12
 module.exports = {
   DEFAULT_EMBEDDED_PORT,
   STRICT_CSP,
+  cspWithHashes,
+  inlineScriptHashes,
   securityHeaders,
   isAllowedEmbeddedHost,
   resolveSafeFile,

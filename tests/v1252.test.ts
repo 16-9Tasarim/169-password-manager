@@ -60,7 +60,8 @@ const desk = createRequire(import.meta.url)("../desktop/offlineBackup.cjs");
   assert.ok(read("src/lib/firebaseVault.ts").includes("auth.languageCode = lang; // v1.2.52"));
   // 6. Back from the e-mail page the reset goes on with the temporary password; it does not start over.
   assert.ok(state.includes("setResetOffer({ email, oobCode, fromLink: !oobCode })"));
-  assert.equal(state.split("verified: true });").length - 1 >= 2, true);
+  // v1.2.55: the verified offer also carries the 1-hour wait (waitUntil)
+  assert.equal((state.match(/setResetOffer\(\{ email: verified, oobCode: [^}]*verified: true/g) || []).length >= 2, true);
   assert.ok(read("src/ui/App.tsx").includes('!verified && !linkStep && <button className="primary" data-testid="reset-send"'));
 
   // 7. Phones: biometrics turn on by themselves after sign-in, once; a copy made with an old master password is dropped.

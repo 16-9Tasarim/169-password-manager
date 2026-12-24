@@ -8,3 +8,4 @@
 
 admins.mjs (v1.2.46, 25 checks): owners make admins; promoted admins manage members/invites/beta requests only.
 access.mjs (v1.2.45, 16 checks): public beta request, one per address, 30 a day, counter admins-only.
+reset.mjs (v1.2.55, 21 checks): e-mail reset key copy readable only 1-25 h after a server-stamped request; cancel; 24 h untouchable old-wrapping copy (prevMaster). Copy it into the scratch folder and run it from there (node reset-check.mjs).

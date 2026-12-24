@@ -53,8 +53,8 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
     let alive = true;
     setEmailRecoveryOn(null);
     void import("@/lib/firebaseVault")
-      .then(({ readEmailRecovery }) => readEmailRecovery(email))
-      .then((copy) => { if (alive) setEmailRecoveryOn(Boolean(copy)); })
+      .then(({ readEmailRecoveryOn }) => readEmailRecoveryOn(email))
+      .then((on) => { if (alive) setEmailRecoveryOn(on === null ? !account.secrets.emailResetOff && account.user.secretKeyVersion !== 2 : on); })
       .catch(() => undefined);
     return () => { alive = false; };
   }, [email, account.source]);
@@ -188,24 +188,27 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
       <div className="set-card-head">
         <span className="badge-icon personal"><ShieldCheck size={16} /></span>
         <div>
-          <h3>{en ? "Crypto v2, 128-bit Secret Key & Emergency Kit" : "Güçlü şifreleme, Gizli Anahtar ve Acil Durum Kiti"}</h3>
+          <h3>{v2Done ? (en ? "Secret Key & Emergency Kit" : "Gizli Anahtar ve Acil Durum Kiti") : (en ? "If you forget your master password" : "Ana şifreni unutursan")}</h3>
           <p>
-            {en
-              ? "Envelope encryption (PBKDF2-SHA256 600k + 128-bit Secret Key → KEK → 256-bit VaultKey)."
-              : "Kasanı açmak için iki şey gerekir: ana şifren ve yalnızca sende duran Gizli Anahtar. Biri ele geçse bile tek başına işe yaramaz."}
+            {v2Done
+              ? (en ? "Your vault opens with your master password plus the Secret Key only you have." : "Kasanı açmak için iki şey gerekir: ana şifren ve yalnızca sende duran Gizli Anahtar. Biri ele geçse bile tek başına işe yaramaz.")
+              : (en ? "Choose how a forgotten master password can be recovered." : "Unutulan ana şifrenin nasıl geri alınacağını buradan seçersin.")}
           </p>
         </div>
       </div>
 
-      {account.source === "local" && account.secrets.totpEnabled && <TwoStepRow email={email} />}
+      {/* v1.2.55: two-step sign-in moved to «Şifre ve güvenlik» (PasswordSecurityCard) */}
 
-      <div className="set-row" style={{ flexWrap: "wrap", gap: 10 }}>
+      {/* v1.2.56 (the owner): «Güçlü şifrelemeye geç» is no longer offered; an account that already has a Secret Key keeps its Kit row. */}
+      {v2Done && <div className="set-row" style={{ flexWrap: "wrap", gap: 10 }}>
         <div className="set-row-info">
           <strong>{v2Done ? (en ? "Crypto v2 Active" : "Güçlü şifreleme açık") : (en ? "Upgrade Vault to Crypto v2" : "Güçlü şifrelemeye geç")}</strong>
           <span>
             {en
               ? "Takes local v1 backup, generates 28-char PM2 Secret Key & Emergency Kit, verifies round-trip, then removes legacy email recovery."
-              : "Önce bir yedek alır, sana özel Gizli Anahtar ve Acil Durum Kiti hazırlar, her şeyin açıldığını kontrol eder; sonra eski kurtarma yöntemini kapatır."}
+              : v2Done
+                ? "Kasan ana şifre + Gizli Anahtar ile korunuyor. Acil Durum Kiti'ni yeniden almak için düğmeyi kullan."
+                : "Kasana ana şifrenin yanında ikinci bir uzun anahtar ekler (Gizli Anahtar). Sunucudaki şifreli veri çalınsa bile, Gizli Anahtar olmadan ana şifren tahmin edilerek açılamaz. Bedeli: e-postayla şifre sıfırlama kapanır ve yeni bir cihazda ilk açılışta Gizli Anahtar istenir (Acil Durum Kiti'ni sakla). Ana şifren kısaysa önerilir; değilse şart değil."}
           </span>
         </div>
         <div className="row" style={{ gap: 8 }}>
@@ -230,7 +233,7 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
               : en ? "Upgrade to v2" : "Güçlü şifrelemeye geç"}
           </button>
         </div>
-      </div>
+      </div>}
 
       {statusMsg && (
         <div className="muted" data-testid="crypto-v2-status" style={{ fontSize: 12, color: "#34d399" }}>
@@ -238,67 +241,67 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
         </div>
       )}
 
-      <div className="set-row" style={{ flexWrap: "wrap", gap: 8 }}>
-        <div className="set-row-info">
-          <strong>{en ? "Admin-Approved Recovery (RSA-OAEP + SHA-256 Pin)" : "Yönetici onayıyla kurtarma"}</strong>
-          <span data-testid="admin-recovery-fingerprint" style={{ fontFamily: "ui-monospace, monospace", fontSize: 11, wordBreak: "break-all" }}>
-            {fingerprint || (en ? "Computing fingerprint..." : "Parmak izi hesaplanıyor...")}
-          </span>
-        </div>
-        <span className="pill" style={{ fontSize: 11 }}>RSA-OAEP-SHA256</span>
-      </div>
+      {/* v1.2.56: the «Yönetici onayıyla kurtarma» row was removed: there is no working admin-recovery flow behind it. */}
 
       <div className="set-row">
         <div className="set-row-info">
           <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <ShieldAlert size={14} />
-            {en ? "Reset the master password by e-mail" : "Ana şifreyi e-posta ile sıfırlama"}
+            {en ? "If I forget my master password, let me reset it by e-mail" : "Ana şifremi unutursam e-postayla sıfırlayabileyim"}
           </strong>
           <span>
-            {en
-              ? "On: if you forget it, a link sent to your e-mail resets it, but whoever gets into your e-mail can open the vault too. Off: a forgotten master password cannot be reset by e-mail."
-              : "Açık: şifreni unutursan e-postana gelen bağlantıyla sıfırlarsın, ama e-postana giren biri kasanı da açabilir. Kapalı: unutulan şifre e-postayla sıfırlanamaz."}
+            {v2Done
+              ? (en ? "Not available with a Secret Key: use your Emergency Kit or recovery code instead." : "Gizli Anahtarlı kasada bu yol yok; şifreni unutursan Acil Durum Kiti veya kurtarma kodunu kullanırsın.")
+              : en
+                ? "When on, a link sent to your e-mail lets you set a new master password. For safety it waits 1 hour and warns your other devices, which can cancel it. The risk: someone who gets into your e-mail could try the same. When off, a forgotten password can only be recovered with your recovery code."
+                : "Açıkken şifreni unutursan e-postana gelen bağlantıyla yeni şifre koyarsın. Güvenlik için 1 saat bekler ve diğer cihazlarına «Sen misin?» uyarısı gider, oradan iptal edilebilir. Risk: e-postana giren biri de aynısını deneyebilir. Kapalıyken unutulan şifre yalnız kurtarma koduyla geri alınır."}
           </span>
         </div>
-        <label className="row" style={{ gap: 8, cursor: "pointer" }}>
-          <input
-            type="checkbox"
-            data-testid="email-recovery-toggle"
-            checked={emailRecoveryOn === true}
-            disabled={emailRecoveryOn === null || emailRecoveryBusy}
-            onChange={(e) => void toggleEmailRecovery(e.target.checked)}
-          />
-          <span style={{ fontSize: 12, fontWeight: 600 }}>
+        <div className="row" style={{ gap: 10, alignItems: "center" }}>
+          <span style={{ fontSize: 12, fontWeight: 600, minWidth: 40, textAlign: "right", color: emailRecoveryOn ? "var(--accent)" : "var(--muted)" }}>
             {emailRecoveryOn === null ? "…" : emailRecoveryOn ? (en ? "On" : "Açık") : (en ? "Off" : "Kapalı")}
           </span>
-        </label>
+          <button
+            type="button"
+            role="switch"
+            className="switch"
+            data-testid="email-recovery-toggle"
+            aria-checked={emailRecoveryOn === true}
+            aria-label={en ? "E-mail reset" : "E-postayla sıfırlama"}
+            disabled={v2Done || emailRecoveryOn === null || emailRecoveryBusy}
+            onClick={() => void toggleEmailRecovery(!emailRecoveryOn)}
+          />
+        </div>
       </div>
 
-      {!desktop && (
+      {!desktop && v2Done && (
         <div className="set-row">
           <div className="set-row-info">
-            <strong>{en ? "Remember this device (Web IndexedDB)" : "Bu cihazı hatırla (bir dahaki sefere Gizli Anahtar sorulmasın)"}</strong>
+            <strong>{en ? "Remember my Secret Key in this browser" : "Bu tarayıcıda Gizli Anahtarımı hatırla"}</strong>
             <span>
               {en
-                ? "Unchecked by default on web: Secret Key stays in memory only and clears when you lock or close the tab."
-                : "Tarayıcıda varsayılan kapalıdır: Gizli Anahtar yalnızca sen kullanırken hatırlanır, sekmeyi kapatınca unutulur."}
+                ? "When on, this browser won't ask for your Secret Key again. When off, it is forgotten when you close the tab and asked at the next sign-in. Leave it off on a shared computer."
+                : "Açıkken bu tarayıcı Gizli Anahtarını bir daha sormaz. Kapalıyken sekmeyi kapatınca unutulur, sonraki girişte yeniden istenir. Ortak kullanılan bir bilgisayarda kapalı bırak."}
             </span>
           </div>
-          <label className="row" style={{ gap: 8, cursor: "pointer" }}>
-            <input
-              type="checkbox"
+          <div className="row" style={{ gap: 10, alignItems: "center" }}>
+            <span style={{ fontSize: 12, fontWeight: 600, minWidth: 40, textAlign: "right", color: rememberDevice ? "var(--accent)" : "var(--muted)" }}>
+              {rememberDevice ? (en ? "On" : "Açık") : (en ? "Off" : "Kapalı")}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              className="switch"
               data-testid="web-remember-device-settings"
-              checked={rememberDevice}
-              onChange={(e) => {
-                const next = e.target.checked;
+              aria-checked={rememberDevice}
+              aria-label={en ? "Remember Secret Key" : "Gizli Anahtarı hatırla"}
+              onClick={() => {
+                const next = !rememberDevice;
                 setRememberDevice(next);
                 setRememberDevicePreference(email, next);
               }}
             />
-            <span style={{ fontSize: 12, fontWeight: 600 }}>
-              {rememberDevice ? (en ? "Remembered" : "Hatırla") : (en ? "Memory only" : "Sadece oturum")}
-            </span>
-          </label>
+          </div>
         </div>
       )}
 

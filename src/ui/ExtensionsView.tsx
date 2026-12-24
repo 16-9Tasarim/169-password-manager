@@ -4,7 +4,11 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Download, ExternalLink, KeyRound, Pencil, Puzzle, RefreshCw, ShieldCheck, Store, Trash2 } from "lucide-react";
 import { useVault } from "@/ui/state";
 
-type BrowserRow = { id: string; name: string; installed: boolean; family: "chromium" | "firefox" | "safari" };
+type BrowserRow = {
+  id: string; name: string; installed: boolean; family?: "chromium" | "firefox" | "safari";
+  // v1.2.56 (desktop): the copy of the extension the app put in its own folder for this browser
+  extInstalled?: string; extLatest?: string; extOutdated?: boolean; extRefreshed?: { from: string; to: string } | null;
+};
 
 type PairingStatus = {
   activeCode: string | null;
@@ -240,6 +244,19 @@ export function ExtensionsView() {
               <button type="button" className="iconbtn small" data-testid="store-link-edit" title={en ? "Store page link" : "Mağaza sayfası bağlantısı"} aria-label={en ? "Store page link" : "Mağaza sayfası bağlantısı"} onClick={() => setEditing({ id: browser.id, value: links[browser.id] || "" })}><Pencil size={13} /></button>
             </div>
             <p className="muted">{links[browser.id] ? (en ? "Published in the store" : "Mağazada yayında") : browser.installed ? v.t("ext.ready") : v.t("ext.missing")}</p>
+            {browser.extRefreshed ? (
+              <p className="ext-ver warn" data-testid={`ext-refreshed-${browser.id}`}>
+                {en
+                  ? `Extension updated (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Close and reopen ${browser.name} to load it.`
+                  : `Eklenti güncellendi (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Yeni sürüm için tarayıcıyı kapatıp aç.`}
+              </p>
+            ) : browser.extOutdated ? (
+              <p className="ext-ver warn" data-testid={`ext-outdated-${browser.id}`}>
+                {en ? `Extension is out of date (${browser.extInstalled}). Press «Install» to update it.` : `Eklenti eski (${browser.extInstalled}). Güncellemek için «Kur»a bas.`}
+              </p>
+            ) : browser.extInstalled ? (
+              <p className="ext-ver ok">{en ? `Extension ${browser.extInstalled} · up to date` : `Eklenti ${browser.extInstalled} · güncel`}</p>
+            ) : null}
             {editing?.id === browser.id && (
               <div className="store-edit">
                 <input autoFocus data-testid="store-link-input" value={editing.value} placeholder="https://microsoftedge.microsoft.com/addons/…" onChange={(e) => setEditing({ id: browser.id, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") saveLink(browser.id, editing.value); if (e.key === "Escape") setEditing(null); }} />

@@ -765,10 +765,12 @@ export async function firebaseApi<T>(path: string, opts: { method?: string; body
       const hash = await sha256Hex(recoveryVerifier);
       const snap = await getDoc(doc(session.db, "users", session.email));
       if (String(snap.data()?.recoveryVerifierHash || "") !== hash) throw new ApiError(401, "invalid_credentials");
-    } else {
+    } else if (session.user.providerData.some((provider) => provider.providerId === "password")) {
       const signedIn = await signInWithEmailAndPassword(session.auth, session.email, authVerifier).catch(() => null);
       if (!signedIn) throw new ApiError(401, "invalid_credentials");
     }
+    // v1.2.55: a Google-only login has no password to check here; the caller has already proved the master password
+    // by opening the vault key with it (changeMasterPassword).
     const nextAuth = String(body.newAuthVerifier || "");
     if (nextAuth.length < 16) throw new ApiError(400, "invalid_input");
     const hasPassword = session.user.providerData.some((provider) => provider.providerId === "password");
@@ -1358,21 +1360,113 @@ export async function writeEmailRecovery(email: string, payload: { encPrivForEma
   const session = await vaultApp(email);
   await requireVerified(session);
   if (payload.recoveryKeyB64.length < 40 || payload.recoveryKeyB64.length > 64) throw new ApiError(400, "invalid_input");
-  await withTimeout(
-    setDoc(doc(session.db, "users", session.email, "private", "recovery"), {
-      encPrivForEmailRecovery: payload.encPrivForEmailRecovery,
-      recoveryKeyB64: payload.recoveryKeyB64,
-      updatedAt: new Date().toISOString(),
-    }),
-    12000,
-    "google_step_profile",
-  );
+  const at = new Date().toISOString();
+  const batch = writeBatch(session.db);
+  batch.set(doc(session.db, "users", session.email, "private", "recovery"), {
+    encPrivForEmailRecovery: payload.encPrivForEmailRecovery,
+    recoveryKeyB64: payload.recoveryKeyB64,
+    updatedAt: at,
+  });
+  batch.set(doc(session.db, "users", session.email, "private", "recoveryMeta"), { on: true, updatedAt: at });
+  await withTimeout(batch.commit(), 12000, "google_step_profile");
 }
 
 export async function deleteEmailRecovery(email: string) {
   const session = await vaultApp(email);
   await requireVerified(session);
-  await withTimeout(deleteDoc(doc(session.db, "users", session.email, "private", "recovery")), 12000, "google_step_profile").catch(() => undefined);
+  const batch = writeBatch(session.db);
+  batch.delete(doc(session.db, "users", session.email, "private", "recovery"));
+  batch.set(doc(session.db, "users", session.email, "private", "recoveryMeta"), { on: false, updatedAt: new Date().toISOString() });
+  await withTimeout(batch.commit(), 12000, "google_step_profile").catch(() => undefined);
+}
+
+/** v1.2.55: whether e-mail reset is on, without reading the key (the key itself is readable only in a reset window).
+ *  null = not known yet (accounts from before 1.2.55 until their next unlock writes the flag). */
+export async function readEmailRecoveryOn(email: string): Promise<boolean | null> {
+  const session = await vaultApp(email);
+  const snap = await withTimeout(getDoc(doc(session.db, "users", session.email, "private", "recoveryMeta")), 12000, "google_step_profile");
+  if (!snap.exists()) return null;
+  return (snap.data() as { on?: unknown }).on === true;
+}
+
+/** v1.2.55: an e-mail reset waits 1 hour (enforced by the rules) and must be finished within 24 hours after that. */
+export const RESET_WAIT_MS = 60 * 60 * 1000;
+export const RESET_OPEN_MS = 25 * 60 * 60 * 1000;
+export type ResetRequest = { atMs: number; device: string; deviceId: string };
+
+function resetRequestFrom(data: Record<string, unknown> | undefined): ResetRequest | null {
+  const ts = data?.atTs as Timestamp | undefined;
+  if (!ts || typeof ts.toMillis !== "function") return null;
+  return { atMs: ts.toMillis(), device: String(data?.device || ""), deviceId: String(data?.deviceId || "") };
+}
+
+export async function readResetRequest(email: string): Promise<ResetRequest | null> {
+  const session = await vaultApp(email);
+  const snap = await withTimeout(getDoc(doc(session.db, "users", session.email, "private", "resetRequest")), 12000, "google_step_profile");
+  return snap.exists() ? resetRequestFrom(snap.data() as Record<string, unknown>) : null;
+}
+
+export async function createResetRequest(email: string, device: string, deviceIdValue: string): Promise<ResetRequest> {
+  const session = await vaultApp(email);
+  await requireVerified(session);
+  const ref = doc(session.db, "users", session.email, "private", "resetRequest");
+  await withTimeout(setDoc(ref, { atTs: serverTimestamp(), device: device.slice(0, 80), deviceId: deviceIdValue.slice(0, 64) }), 12000, "google_step_profile");
+  const snap = await withTimeout(getDoc(ref), 12000, "google_step_profile");
+  return resetRequestFrom(snap.data() as Record<string, unknown>) || { atMs: Date.now(), device, deviceId: deviceIdValue };
+}
+
+export async function cancelResetRequest(email: string) {
+  const session = await vaultApp(email);
+  await withTimeout(deleteDoc(doc(session.db, "users", session.email, "private", "resetRequest")), 12000, "google_step_profile");
+}
+
+/** Live: a pending reset request of the account (every device shows «İptal et»). */
+export async function watchResetRequest(token: string, onChange: (row: ResetRequest | null) => void): Promise<() => void> {
+  const session = await sessionFromToken(token);
+  return onSnapshot(doc(session.db, "users", session.email, "private", "resetRequest"), (snap) => {
+    onChange(snap.exists() ? resetRequestFrom(snap.data() as Record<string, unknown>) : null);
+  }, () => undefined);
+}
+
+/** v1.2.55: a new recovery code — the old one stops working at once. */
+export async function saveRecoveryCode(email: string, recPriv: Box, recoveryVerifier: string) {
+  const session = await vaultApp(email);
+  if (recoveryVerifier.length < 16) throw new ApiError(400, "invalid_input");
+  const snap = await withTimeout(getDoc(doc(session.db, "users", session.email)), 12000, "google_step_profile");
+  if (!snap.exists()) throw new ApiError(404, "not_found");
+  const next = { ...snap.data(), recPriv, recoveryVerifierHash: await sha256Hex(recoveryVerifier), updatedAt: new Date().toISOString() };
+  await withTimeout(setDoc(doc(session.db, "users", session.email), next), 12000, "google_step_profile");
+  await audit(session, "recovery_renewed", "account");
+}
+
+/** «Geri al»: the profile's key wrapping from before the last e-mail reset (kept 24 h). */
+export async function readPrevMaster(email: string): Promise<{ encPriv: Box; kdfSalt: string; atMs: number } | null> {
+  const session = await vaultApp(email);
+  const snap = await withTimeout(getDoc(doc(session.db, "users", session.email, "private", "prevMaster")), 12000, "google_step_profile");
+  if (!snap.exists()) return null;
+  const data = snap.data() as Record<string, unknown>;
+  const ts = data.atTs as Timestamp | undefined;
+  const box = data.encPriv as Box | undefined;
+  if (!ts?.toMillis || !box?.iv || !box?.ct || typeof data.kdfSalt !== "string") return null;
+  if (Date.now() - ts.toMillis() > 24 * 60 * 60 * 1000) return null;
+  return { encPriv: box, kdfSalt: data.kdfSalt, atMs: ts.toMillis() };
+}
+
+/** Puts the old master password back (after the client proved it unwraps prevMaster). */
+export async function undoEmailMasterReset(email: string, oldAuth: string, prev: { encPriv: Box; kdfSalt: string }) {
+  const session = await vaultApp(email);
+  await requireVerified(session);
+  if (oldAuth.length < 16) throw new ApiError(400, "invalid_input");
+  const hasPassword = session.user.providerData.some((provider) => provider.providerId === "password");
+  if (hasPassword) await withTimeout(updatePassword(session.user, oldAuth), 12000, "google_step_credential");
+  else await withTimeout(linkWithCredential(session.user, EmailAuthProvider.credential(session.email, oldAuth)), 12000, "google_step_credential");
+  const snap = await withTimeout(getDoc(doc(session.db, "users", session.email)), 12000, "google_step_profile");
+  if (!snap.exists()) throw new ApiError(404, "not_found");
+  const next = { ...snap.data(), kdfSalt: prev.kdfSalt, encPriv: prev.encPriv, updatedAt: new Date().toISOString() };
+  await withTimeout(setDoc(doc(session.db, "users", session.email), next), 12000, "google_step_profile");
+  await deleteDoc(doc(session.db, "users", session.email, "private", "resetRequest")).catch(() => undefined);
+  await audit(session, "password_change", "account");
+  return { token: session.email, user: presentUser(session.email, next as Record<string, unknown>) };
 }
 
 export async function upgradeUserSecretKey(email: string, nextAuth: string, nextEncPriv: Box, secretKeyVersion = 2) {
@@ -1448,6 +1542,11 @@ export async function applyEmailMasterReset(email: string, nextAuth: string, nex
   else await withTimeout(linkWithCredential(session.user, EmailAuthProvider.credential(session.email, nextAuth)), 12000, "google_step_credential");
   const snap = await withTimeout(getDoc(doc(session.db, "users", session.email)), 12000, "google_step_profile");
   if (!snap.exists()) throw new ApiError(404, "not_found");
+  // v1.2.55: keep the wrapping from before the reset for 24 h, so the owner can put the old master password back.
+  const before = snap.data() as Record<string, unknown>;
+  if (before.encPriv && typeof before.kdfSalt === "string") {
+    await withTimeout(setDoc(doc(session.db, "users", session.email, "private", "prevMaster"), { encPriv: before.encPriv, kdfSalt: before.kdfSalt, atTs: serverTimestamp() }), 12000, "google_step_profile").catch(() => undefined);
+  }
   const next = {
     ...snap.data(),
     kdfSalt: await kdfSaltFor(session.email),

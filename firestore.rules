@@ -253,6 +253,35 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40;
     }
 
+    function resetRequestPath(userEmail) {
+      return /databases/$(database)/documents/users/$(userEmail)/private/resetRequest;
+    }
+
+    function resetReady(userEmail) {
+      return exists(resetRequestPath(userEmail))
+        && request.time > get(resetRequestPath(userEmail)).data.atTs + duration.value(1, 'h')
+        && request.time < get(resetRequestPath(userEmail)).data.atTs + duration.value(25, 'h');
+    }
+
+    function validResetRequest(data) {
+      return data.keys().hasOnly(["atTs", "device", "deviceId"])
+        && data.atTs == request.time
+        && shortStr(data.device, 80) && shortStr(data.deviceId, 64);
+    }
+
+    function validRecoveryMeta(data) {
+      return data.keys().hasOnly(["on", "updatedAt"])
+        && data.on is bool
+        && shortStr(data.updatedAt, 40);
+    }
+
+    function validPrevMaster(data, userEmail) {
+      return data.keys().hasOnly(["encPriv", "kdfSalt", "atTs"])
+        && data.atTs == request.time
+        && data.encPriv == get(/databases/$(database)/documents/users/$(userEmail)).data.encPriv
+        && data.kdfSalt == get(/databases/$(database)/documents/users/$(userEmail)).data.kdfSalt;
+    }
+
     function validAdminRecoveryWrap(wrap) {
       return wrap == null || (
         wrap is map
@@ -395,10 +424,22 @@ service cloud.firestore {
         allow delete: if owner(userEmail) && recentLogin() && !exists(/databases/$(database)/documents/users/$(userEmail));
       }
 
+      // v1.2.55: the e-mail reset copy of the vault key (private/recovery) can be READ only 1 hour after a reset
+      // request (private/resetRequest, timestamp set by the server) and at most 25 hours after it. Meanwhile every
+      // device of the account shows «İptal et»; deleting the request cancels it. recoveryMeta says whether e-mail reset
+      // is on without exposing the key. prevMaster keeps the wrapping from before the reset for 24 h («Geri al»): it is
+      // written only in the reset window, only as a copy of the profile as it was, and cannot be overwritten or deleted
+      // during those 24 h — it is useless without the old master password.
       match /private/{docId} {
-        allow read: if verifiedOwner(userEmail) && docId == "recovery";
-        allow create, update: if verifiedOwner(userEmail) && docId == "recovery" && validEmailRecovery(request.resource.data);
-        allow delete: if verifiedOwner(userEmail) && docId == "recovery";
+        allow read: if verifiedOwner(userEmail)
+          && (docId in ["resetRequest", "recoveryMeta", "prevMaster"] || (docId == "recovery" && resetReady(userEmail)));
+        allow create, update: if verifiedOwner(userEmail) && (
+          (docId == "recovery" && validEmailRecovery(request.resource.data))
+          || (docId == "recoveryMeta" && validRecoveryMeta(request.resource.data))
+          || (docId == "resetRequest" && validResetRequest(request.resource.data))
+          || (docId == "prevMaster" && resetReady(userEmail) && validPrevMaster(request.resource.data, userEmail)
+              && (resource == null || request.time > resource.data.atTs + duration.value(24, 'h'))));
+        allow delete: if verifiedOwner(userEmail) && docId in ["recovery", "recoveryMeta", "resetRequest"];
       }
     }
 

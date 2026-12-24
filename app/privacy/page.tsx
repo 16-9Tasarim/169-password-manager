@@ -3,7 +3,7 @@ const MAIL = "support@example.com";
 type Part = [title: string, lines: string[]];
 
 const TR: Part[] = [
-  ["Kısaca", ["169 Password Manager'ı 16:9 Studio geliştirir. Şifreleriniz ve kayıtlarınız cihazınızdan çıkmadan önce şifrelenir. Ana şifreniz bize hiç gelmez, bu yüzden kasanızı biz de açamayız. Reklam yoktur, takip yoktur, verileriniz satılmaz."]],
+  ["Kısaca", ["169 Password Manager'ı 16:9 Studio geliştirir. Şifreleriniz ve kayıtlarınız cihazınızdan çıkmadan önce şifrelenir. Ana şifreniz bize hiç gelmez. E-posta ile sıfırlama açıkken kurtarma anahtarınızın bir kopyası sunucumuzda durur; ayrıntısı «E-posta ile sıfırlama» bölümündedir. Reklam yoktur, takip yoktur, verileriniz satılmaz."]],
   ["Sakladığımız bilgiler", [
     "E-posta adresiniz, kasada görünen adınız ve isterseniz eklediğiniz ikinci e-posta: hesabınızı tanımak için.",
     "Kayıtlarınız (şifre, kart, kimlik, not, Wi-Fi): yalnızca şifreli haliyle.",
@@ -12,6 +12,7 @@ const TR: Part[] = [
     "Davetle katıldıysanız davet kaydınız.",
     "Beta için başvurduysanız (hesabınız olmasa da) yazdığınız ad, e-posta ve kısa not: yalnızca yöneticiler görür; başvuru onaylanınca ya da reddedilince silinir.",
   ]],
+  ["E-posta ile sıfırlama", ["Ana şifrenizi unutursanız kasanızı e-postanızla yeniden açabilmeniz için kurtarma anahtarınızın bir kopyası sunucumuzda saklanır. Bu kopya kasayı ana şifre olmadan açabilir; e-posta hesabınızı ele geçiren biri de bu yolu kullanabilir. Bu yüzden e-posta hesabınızı iki adımlı doğrulamayla koruyun. Özelliği Ayarlar → Güvenlik bölümünden kapatırsanız kopya silinir; o zaman ana şifrenizi ve kurtarma kodunuzu kaybederseniz kişisel kayıtlarınızı geri getiremeyiz. Gizli Anahtar kullanan hesaplarda bu kopya tutulmaz."]],
   ["Kullandığımız hizmetler", [
     "Google Firebase: giriş ve şifreli yedek burada tutulur.",
     "Site simgeleri: kayıtlı sitelerin yalnızca alan adı Google'ın simge hizmetine sorulur.",
@@ -27,7 +28,7 @@ const TR: Part[] = [
 ];
 
 const EN: Part[] = [
-  ["In short", ["169 Password Manager is made by 16:9 Studio. Your passwords and records are encrypted before they leave your device. Your master password never reaches us, so we cannot open your vault. There are no ads and no tracking, and your data is never sold."]],
+  ["In short", ["169 Password Manager is made by 16:9 Studio. Your passwords and records are encrypted before they leave your device. Your master password never reaches us. While e-mail reset is on, a copy of your recovery key is kept on our server; see «E-mail reset». There are no ads and no tracking, and your data is never sold."]],
   ["What we store", [
     "Your e-mail address, your display name and an optional second e-mail: to recognise your account.",
     "Your records (passwords, cards, identities, notes, Wi-Fi): only in encrypted form.",
@@ -36,6 +37,7 @@ const EN: Part[] = [
     "Your invitation, if you joined with one.",
     "If you applied for the beta (even without an account), the name, e-mail and short note you typed: seen only by the admins and deleted once the request is approved or rejected.",
   ]],
+  ["E-mail reset", ["So that you can open your vault again by e-mail if you forget your master password, a copy of your recovery key is kept on our server. This copy can open the vault without the master password, and someone who takes over your e-mail account could use the same route, so protect your e-mail with two-step verification. If you turn the feature off under Settings → Security, the copy is deleted; if you then lose both your master password and your recovery code, we cannot restore your personal records. No such copy is kept for accounts that use a Secret Key."]],
   ["Services we use", [
     "Google Firebase: sign-in and the encrypted backup are kept there.",
     "Site icons: only the domain name of saved sites is sent to Google's icon service.",
@@ -68,9 +70,9 @@ function Block({ parts, title, contact }: { parts: Part[]; title: string; contac
 export default function PrivacyPage() {
   return (
     <main style={{ maxWidth: 720, margin: "40px auto", padding: 20, lineHeight: 1.6 }}>
-      <Block parts={TR} title="169 Password Manager Gizlilik Politikası" contact="Son güncelleme: 22 Aralık 2026. Sorularınız için:" />
+      <Block parts={TR} title="169 Password Manager Gizlilik Politikası" contact="Son güncelleme: 24 Aralık 2026. Sorularınız için:" />
       <hr style={{ margin: "40px 0", opacity: 0.3 }} />
-      <Block parts={EN} title="169 Password Manager Privacy Policy" contact="Last updated: 22 December 2026. Questions:" />
+      <Block parts={EN} title="169 Password Manager Privacy Policy" contact="Last updated: 24 December 2026. Questions:" />
       <p><a href="/delete-account">Hesap silme / Delete account</a> · <a href="/">169 Password Manager</a></p>
     </main>
   );

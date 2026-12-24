@@ -8,6 +8,8 @@ let workerPromise: Promise<Worker> | null = null;
 let idleTimer: number | undefined;
 let progressSink: ((p: number) => void) | undefined;
 
+// v1.2.54 (Mac session): the Android packager unpacks *.gz and drops the suffix, so /ocr/lang/tur.traineddata.gz gave 404
+// and scanning never worked on Android. There the plain .traineddata is read; web, Windows, Mac and iOS are unchanged.
 function onAndroidApp(): boolean {
   const cap = (globalThis as { Capacitor?: { getPlatform?: () => string } }).Capacitor;
   return cap?.getPlatform?.() === "android";
@@ -21,7 +23,6 @@ async function getWorker() {
         workerPath: "/ocr/worker.min.js",
         corePath: "/ocr/core",
         langPath: "/ocr/lang",
-        // v1.2.53 (Android): the packaging tool unpacks *.gz assets and drops the suffix, so the plain file is the one that exists there.
         gzip: !onAndroidApp(),
         workerBlobURL: false,
         cacheMethod: "none", // nothing about the picture or the reading is stored

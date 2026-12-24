@@ -6,7 +6,7 @@ It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its ow
 
 > 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
 
-**Current version: 1.2.53** (December 2026).
+**Current version: 1.2.54** (December 2026).
 
 ---
 
@@ -52,7 +52,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Recent changes
 
-- **1.2.53:** coming back from the e-mail reset page now goes straight to the temporary-password step instead of offering to send another link; the reset parameter is removed from the address. On phones, Face ID / fingerprint turns on by itself after sign-in and the lock screen asks for it on open; a biometric record made with an old master password is removed. Reading text from photos works in the Android app (the packaged language data was not found before). Lost category names come back.
+- **1.2.54:** after a master password change the Windows Hello record is kept and renewed silently on the next unlock with the new password, instead of being removed. On phones Face ID / fingerprint turns on again by itself after that unlock; on a Mac, Touch ID is turned on again in Settings. Turning Hello off or signing out of an account also deletes the secret kept by Windows, so it never comes back by itself. The privacy page and the sign-in texts now say plainly that, while e-mail reset is on, a copy of the recovery key is kept on the server.
+- **1.2.53:** coming back from the e-mail reset page now goes straight to the temporary-password step instead of offering to send another link; the reset parameter is removed from the address. On phones, Face ID / fingerprint turns on by itself after sign-in and the lock screen asks for it on open; categorization: the most specific address wins, records that fit no rule go to «Çeşitli» (Misc), a «Fix wrong categories» review, and a category chosen by hand is never changed automatically; a category still used by records can no longer be dropped by a device that did not know it; bookmark titles start with the site name. Reading text from photos works in the Android app (the packaged language data was not found before). Lost category names come back.
 - **1.2.52:** the offline backup opens only when the server cannot be reached (one sign-in path in 1.2.50 also used it after a refusal), an untrusted device must be online for an account with 2FA, weak backups from before 1.2.48 are removed once a strong one is saved, the remembered key is sealed by the OS on desktop, new master passwords need 6 characters, and an e-mail reset warns the account's other devices.
 - **1.2.51:** 2FA can be turned off in Settings, the e-mail reset switch shows its real state and stays off, and document photos work on phones.
 - **1.2.50:** when you are signed in but there is no internet, the vault opens from this device's encrypted backup.

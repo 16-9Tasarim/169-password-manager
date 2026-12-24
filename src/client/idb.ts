@@ -74,6 +74,8 @@ export async function idbKeys(store: string) {
 export async function wipeAccount(email: string) {
   await Promise.all([idbDel("remember", email), idbDel("cache", email), idbDel("meta", email)]);
   if (typeof window !== "undefined") await window.desktopBridge?.deviceKeyClear?.(email).catch(() => false);
+  // v1.2.54: the Windows Hello secret goes too, so signing in again later does not turn Hello back on by itself.
+  if (typeof window !== "undefined") await window.desktopBridge?.bioClear?.(email).catch(() => false);
   await phoneBioRemove(email);
   const { clearPhoneAutofill } = await import("@/native/phoneAutofill");
   await clearPhoneAutofill();

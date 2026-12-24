@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "169 Password Manager",
-  description: "Zero-knowledge multi-account password manager.",
+  description: "Multi-account password manager with on-device encryption.",
   applicationName: "169 Password Manager",
   manifest: "/manifest.json",
   icons: { icon: "/icons/icon.svg", apple: "/icons/icon.svg" },

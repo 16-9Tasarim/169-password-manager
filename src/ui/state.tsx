@@ -625,6 +625,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     accountsRef.current = unlockedList;
     setAccounts((prev) => [...prev.filter((account) => account.accountId !== user.email), next]);
     if (!opts.background) setActive(user.email);
+    void refreshBioWrap(user.email, vaultRaw, token);
     if (healed.length) void persistBlob(next, "cats", cats).catch(() => undefined);
     await idbSet("meta", user.email, { label: user.displayLabel, color: user.avatarColor, count: next.itemCount });
     rememberAccount({ accountId: user.email, email: user.email, label: user.displayLabel || user.email, color: user.avatarColor || "emerald", source: "local", count: next.itemCount });
@@ -2157,6 +2158,36 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     return "biometric_failed";
   }
 
+  /** v1.2.53: keep the Windows Hello / Touch ID record in step with the current master password and session, silently:
+   *  only the encrypted copy kept on this device is rewritten with the secret that is already stored, no prompt is shown.
+   *  (After a master password change Hello works again after one unlock with the new password.) */
+  async function refreshBioWrap(email: string, vaultRaw: string, token: string) {
+    try {
+      if (hasPhoneBio() === true) return; // phones renew through their own Face ID / fingerprint step
+      const bridge = window.desktopBridge;
+      if (bridge?.bioUnlock && bridge?.platform === "darwin") return; // old Mac path keeps its own secret
+      const secret = windowsDesktop() ? await readDesktopBioSecret(email) : "";
+      // 1.2.53 deleted the record on this device after a password change; the Windows secret is still stored,
+      // so the record comes back here (the next Hello unlock re-registers the face / PIN once).
+      // Turning Hello off (disableBiometric) and signing out (wipeAccount) delete the Windows secret too, so neither comes back here.
+      if (!(await hasBioWrap(email)) && !secret) return;
+      const row = await idbGet<{ bioKey?: string }>("remember", email);
+      if (secret) await saveBioWrap(email, vaultRaw, token, secret);
+      else if (row?.bioKey) await saveBioWrap(email, vaultRaw, token, row.bioKey);
+    } catch {
+      /* Hello stays as it was; it can still be turned on in Settings */
+    }
+  }
+
+  /** Phones and the Mac: the secret is behind Face ID / Touch ID, so refreshBioWrap cannot renew the copy silently. The old
+   *  copy goes; a phone turns it on again by itself after the next sign-in (PhoneBioAuto), on a Mac it is a switch in Settings. */
+  async function dropStaleBio(email: string, legacyMac: boolean) {
+    if (!hasPhoneBio() && !legacyMac) return;
+    await clearBioWrap(email);
+    await phoneBioRemove(email);
+    if (legacyMac) throw new Error("biometric_stale_mac");
+  }
+
   async function readDesktopBioSecret(email: string) {
     const bridge = window.desktopBridge;
     if (!bridge?.bioStoreRead) return "";
@@ -2275,9 +2306,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (!opened) throw new Error("biometric_failed");
       const me = await api<{ user: PublicUser }>("me", { token: opened.token });
       const privateKey = await unwrapPrivate(me.user.encPriv, opened.vaultRaw).catch(async () => {
-        // v1.2.53: the master password was changed or reset since: the kept key is of no use any more.
-        await clearBioWrap(email);
-        await phoneBioRemove(email);
+        // v1.2.53: the master password was changed or reset since. The Hello / Face ID record is NOT deleted:
+        // the next unlock with the master password refreshes it by itself (refreshBioWrap), no need to turn it on again.
+        await dropStaleBio(email, legacyMac);
         throw new Error("biometric_stale");
       });
       // v1.2.2: Windows Hello / platform biometric already proves user presence on this device — skip the 6-digit 2FA challenge.

@@ -1537,7 +1537,7 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
       await v.unlockBiometric(selected.accountId, auto);
     } catch (error) {
       const code = error instanceof Error ? error.message : "biometric_failed";
-      if (code === "biometric_stale") setBioEnrolled(false);
+      if (code.startsWith("biometric_stale")) setBioEnrolled(await hasBioWrap(selected.accountId).catch(() => false));
       if (auto && code === "biometric_cancelled") return;
       const text = code === "biometric_unenrolled" ? v.t("err.biometric_unenrolled_hello") : errorText(v.settings.lang, code);
       setBioError(text);
@@ -5719,7 +5719,7 @@ function SettingsView() {
               <div className="set-row">
                 <div className="set-row-info">
                   <strong>{v.t("set.sync")}</strong>
-                  <span>{en ? "Zero-knowledge encrypted cloud sync across your devices." : "Cihazların arasında sıfır-bilgi şifreli bulut eşitlemesi."}</span>
+                  <span>{en ? "Encrypted cloud sync across your devices." : "Cihazların arasında şifreli bulut eşitlemesi."}</span>
                 </div>
                 <select value={s.syncMode} onChange={(e) => v.setSettings({ ...s, syncMode: e.target.value as typeof s.syncMode })}>
                   <option value="cloud">{v.t("set.syncCloud")}</option>
@@ -5907,7 +5907,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.50/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.53/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

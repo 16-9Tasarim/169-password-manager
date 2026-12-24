@@ -193,7 +193,7 @@ export function FirstRunWizard() {
               <BrandMark size={40} />
               <div>
                 <strong>{v.t("app.name")}</strong>
-                <div className="muted" style={{ fontSize: 12 }}>{WEB_BUILD_ID.split("-")[0]} · {en ? "only you can open your vault" : "kasanı yalnızca sen açabilirsin"}</div>
+                <div className="muted" style={{ fontSize: 12 }}>{WEB_BUILD_ID.split("-")[0]} · {en ? "encrypted on your device" : "kayıtların cihazında şifrelenir"}</div>
               </div>
             </div>
           ) : backButton}
@@ -206,7 +206,7 @@ export function FirstRunWizard() {
           <>
             <h1 className="wizard-title">{en ? "Sign in" : "Giriş yap"}</h1>
             <p className="muted" style={{ margin: 0 }}>
-              {en ? "Your passwords are encrypted on this device. Only you hold the key." : "Şifrelerin bu cihazda şifrelenir; anahtarı yalnızca sende durur."}
+              {en ? "Your passwords are encrypted on this device before they are backed up." : "Şifrelerin yedeklenmeden önce bu cihazda şifrelenir."}
             </p>
             <button type="button" className="primary wizard-google" data-testid="wizard-google" disabled={v.googleWaiting || Boolean(v.busy)} onClick={signInGoogle}>
               <span className="g-chip"><GoogleG /></span> {v.t("auth.google")}
@@ -267,8 +267,8 @@ export function FirstRunWizard() {
             {signInStatus}
             <p className="muted" style={{ fontSize: 12, margin: 0 }}>
               {en
-                ? "The code works once. After that you sign in normally. Your vault is yours alone: nobody else, including whoever invited you, can open it."
-                : "Kod bir kez kullanılır; sonra her zamanki gibi girersin. Kasan yalnızca senindir: seni davet eden dahil kimse açamaz."}
+                ? "The code works once. After that you sign in normally. Your vault is personal: whoever invited you cannot see it."
+                : "Kod bir kez kullanılır; sonra her zamanki gibi girersin. Kasan kişiseldir: seni davet eden onu göremez."}
             </p>
           </>
         )}

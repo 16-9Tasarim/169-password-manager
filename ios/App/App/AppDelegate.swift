@@ -303,7 +303,11 @@ class BiometryPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func status(_ call: CAPPluginCall) {
-        call.resolve(["available": LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)])
+        let context = LAContext()
+        let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        // biometryType is only filled in after canEvaluatePolicy.
+        let kind = context.biometryType == .faceID ? "face" : context.biometryType == .touchID ? "touch" : ""
+        call.resolve(["available": available, "kind": kind])
     }
 
     @objc func save(_ call: CAPPluginCall) {

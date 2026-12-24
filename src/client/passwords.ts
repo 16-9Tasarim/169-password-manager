@@ -101,7 +101,7 @@ export async function isBreached(password: string) {
 }
 
 export async function masterAllowed(password: string) {
-  return password.trim().length >= 4;
+  return password.trim().length >= 6; // v1.2.52: new master passwords only; an older, shorter one still opens its vault
 }
 
 export type PasswordHistoryEntry = { pass: string; at: string };

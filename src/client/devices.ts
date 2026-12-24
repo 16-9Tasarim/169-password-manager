@@ -71,6 +71,7 @@ export function eventLabel(type: string, en: boolean): string {
   const map: Record<string, [string, string]> = {
     unlock: ["Kasa açıldı", "Vault unlocked"],
     new_device: ["Yeni cihazdan ilk giriş", "First sign-in from a new device"],
+    master_reset: ["Ana şifre e-posta ile sıfırlandı", "Master password reset by e-mail"],
     lock: ["Kasa kilitlendi", "Vault locked"],
     export: ["Dışa aktarma yapıldı", "Export made"],
     secret_key_shown: ["Gizli Anahtar görüntülendi", "Secret Key viewed"],
@@ -87,6 +88,11 @@ export function eventLabel(type: string, en: boolean): string {
 export function withinLog(at: string, now = Date.now()): boolean {
   const t = Date.parse(at);
   return Number.isFinite(t) && now - t <= LOG_DAYS * 86_400_000;
+}
+
+/** v1.2.52: e-mail resets this device has not shown yet. Its own reset is not news. */
+export function newMasterResets<T extends { id: string; deviceId: string; at: string }>(rows: T[], me: string, seen: readonly string[], now = Date.now()): T[] {
+  return rows.filter((r) => r.deviceId !== me && !seen.includes(r.id) && withinLog(r.at, now)).sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** A device unseen for two weeks is marked «eski». */

@@ -2,7 +2,7 @@
 import type React from "react";
 
 import { type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Type, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
+import { Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
 import { api, ApiError } from "@/client/api";
 import { applyCustom, moveId, navUses, noteNavUse, readNavPrefs, resetNavPrefs, saveNavPrefs, weeklySmartOrder } from "@/client/navOrder";
 import { aesFromRaw, encryptJson, randomBase32, sha256Hex, totpCode } from "@/client/crypto";
@@ -40,12 +40,12 @@ import { vaultJobPercent } from "@/client/bulkVault";
 import { composeSelectedAddress, normalizeTurkishAddressQuery, searchAddressSuggestions, type AddressSuggestion } from "@/client/addressLookup";
 import { cleanIdentityPhones, cleanPhoneOnSave, formatTurkishPhoneInput, prefillPhoneOnFocus } from "@/client/phoneFormat";
 import { generateNetscapeBookmarksHtml, parseNetscapeBookmarksHtml, type BookmarkRecord } from "@/client/bookmarks";
-import { BM_FIELD, BM_SEP, bmCatOf, bmCounts, bmParent, bmSuggestions, inBmCat } from "@/client/bookmarkCats";
+import { BM_BY, BM_FIELD, bmFixes, BM_SEP, bmCatOf, bmCounts, bmParent, bmSuggestions, inBmCat } from "@/client/bookmarkCats";
 import { DEFAULT_SHORTCUTS, SHORTCUT_META, displayShortcut, findShortcutConflict, formatKeyEvent, loadShortcuts, matchesShortcut, resetShortcuts, saveShortcuts, toElectronAccelerator, type ShortcutAction, type ShortcutMap } from "@/client/shortcuts";
 import { ErrorBoundary } from "@/ui/ErrorBoundary";
 import { useVault, VaultProvider, vaultErrorCode, type Account } from "@/ui/state";
 import { hasBioWrap } from "@/client/idb";
-import { hasPhoneBio, phoneBioAvailable, phoneKind } from "@/native/phoneBio";
+import { bioAutoAsked, hasPhoneBio, phoneBioAvailable, phoneKind } from "@/native/phoneBio";
 import { openChromeAutofillSettings, openPhoneAutofillSettings, phoneAutofillState, type PhoneAutofillState } from "@/native/phoneAutofill";
 import { errorText } from "@/i18n";
 import { DocumentsView } from "@/ui/DocumentsView";
@@ -57,9 +57,9 @@ import { ExpiryReminderModal } from "@/ui/ExpiryReminderModal";
 import { CategoryModal, CategorySidebarSection, categoryColorHex } from "@/ui/CategorySidebar";
 import { ekipShareInfo, setEkipItemCats } from "@/ekip/bridge";
 import { EKIP_ADMIN_EMAIL, EKIP_OFFICE_EMAILS } from "@/ekip/config";
-import { groupSuggestions, suggestCategory } from "@/client/autoCategory";
+import { AUTO_CATEGORY_NAMES, groupSuggestions, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
 import { catTree, inGroup, leafOf, parentOf } from "@/client/catTree";
-import { cleanTitle } from "@/client/siteTitle";
+import { bookmarkTitle, cleanTitle } from "@/client/siteTitle";
 import { decodeSharePick, encodeSharePick } from "@/ekip/officeShare";
 import { ExtensionsView } from "@/ui/ExtensionsView";
 import { FirstRunWizard } from "@/ui/FirstRunWizard";
@@ -857,6 +857,7 @@ function Shell() {
       <AutoOfflineBackup />
       <TrashAutoPurge />
       <DeviceWatch />
+      <PhoneBioAuto />
       <EditDeepLink />
       <PublicSession />
       {palette && <QuickLaunch mode={palette.mode} fromGlobal={palette.global} onClose={() => setPalette(null)} />}
@@ -1160,6 +1161,35 @@ const TYPE_MAIN = ["web", "identity", "card", "bank", "wifi", "memo", "expiry"];
 const TOOL_MAIN = ["security", "subs", "generator", "import", "backups"];
 const TOOL_HIDDEN = ["emergency", "connect", "teams"];
 
+/** v1.2.53: on a phone, Face ID / fingerprint is set up by itself right after the vault opens (the phone asks once). */
+function PhoneBioAuto() {
+  const v = useVault();
+  const vRef = useRef(v);
+  vRef.current = v;
+  const running = useRef(false);
+  useEffect(() => { bioAutoColdStart = false; }, []); // the vault is open: a later lock is not a fresh start
+  const waiting = Boolean(v.busy || v.recovery || v.onboarding || v.resetOffer || v.pendingEkip || v.ekipCloudOffer);
+  const open = v.accounts.filter((a) => a.source === "local" && !a.locked && !a.pendingTotp && a.token).map((a) => a.user.email).join(",");
+  useEffect(() => {
+    if (!hasPhoneBio() || isPublicMode() || !open || waiting) return;
+    const timer = window.setTimeout(() => {
+      if (running.current || document.hidden) return;
+      running.current = true;
+      void (async () => {
+        for (const email of open.split(",")) {
+          if (bioAutoAsked(email) || await hasBioWrap(email).catch(() => true)) continue;
+          if (!(await phoneBioAvailable())) return;
+          await vRef.current.enableBiometric(email, true).catch(() => undefined);
+        }
+      })().finally(() => { running.current = false; });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [open, waiting]);
+  return null;
+}
+
+let bioAutoColdStart = true;
+
 function OnboardingScreen({ overlay = false }: { overlay?: boolean }) {
   const v = useVault();
   const step = v.onboarding;
@@ -1204,7 +1234,7 @@ function OnboardingScreen({ overlay = false }: { overlay?: boolean }) {
             </label>
           </>
         )}
-        {bioAvailable && (
+        {bioAvailable && !hasPhoneBio() && (
           <label className="row"><input type="checkbox" checked={bio} onChange={(e) => setBio(e.target.checked)} />{v.t("auth.bioQuick")}</label>
         )}
         <button
@@ -1490,7 +1520,7 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [password, selected?.accountId, attemptStatus.lockedOut]);
-  async function unlockWithHello() {
+  async function unlockWithHello(auto = false) {
     if (!selected || bioBusy) return;
     setUnlockError("");
     setRenewGoogle(false);
@@ -1504,9 +1534,11 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
         v.setToast({ text: v.t("err.biometric_unenrolled_hello"), tone: "error" });
         return;
       }
-      await v.unlockBiometric(selected.accountId);
+      await v.unlockBiometric(selected.accountId, auto);
     } catch (error) {
       const code = error instanceof Error ? error.message : "biometric_failed";
+      if (code === "biometric_stale") setBioEnrolled(false);
+      if (auto && code === "biometric_cancelled") return;
       const text = code === "biometric_unenrolled" ? v.t("err.biometric_unenrolled_hello") : errorText(v.settings.lang, code);
       setBioError(text);
       v.setToast({ text, tone: "error" });
@@ -1514,6 +1546,24 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
       setBioBusy(false);
     }
   }
+  // v1.2.53: on a phone the lock screen asks for Face ID / fingerprint by itself: when the app starts and when it comes
+  // back to the front. Not right after «Kilitle», and not again within 3 s (the phone's own prompt can hide the page).
+  const helloRef = useRef(unlockWithHello);
+  helloRef.current = unlockWithHello;
+  const autoBio = useRef({ busy: false, last: 0 });
+  useEffect(() => {
+    if (!hasPhoneBio() || bioEnrolled !== true) return;
+    const run = () => {
+      const a = autoBio.current;
+      if (document.hidden || a.busy || Date.now() - a.last < 3000) return;
+      a.busy = true;
+      void helloRef.current(true).finally(() => { a.busy = false; a.last = Date.now(); });
+    };
+    if (bioAutoColdStart) run();
+    bioAutoColdStart = false;
+    document.addEventListener("visibilitychange", run);
+    return () => document.removeEventListener("visibilitychange", run);
+  }, [bioEnrolled, selectedKey]);
   // v1.2.37: Sticky Password-style small unlock card — brand on top, the password box and the Windows Hello /
   // Touch ID button right away; no account list to click first. Other remembered 169 accounts sit in a small
   // picker; Ekip opens together with the vault. Rarely used actions live under «Diğer seçenekler».
@@ -2012,13 +2062,23 @@ function UnlockModal({ email, onClose }: { email: string; onClose: () => void })
           </p>
           <input
             autoFocus
-            inputMode="numeric"
+            type="text"
+            inputMode="text"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="one-time-code"
             value={totp}
             onChange={(e) => { setTotp(e.target.value); setTotpError(""); }}
             placeholder={en ? "6-digit code or backup code" : "6 haneli kod veya yedek kod"}
             aria-label={v.t("auth.totp")}
           />
           {totpError && <div className="lock-bio-msg error" role="alert">{totpError}</div>}
+          <p className="muted small" data-testid="totp-help" style={{ margin: 0 }}>
+            {en
+              ? "The Secret Key and the recovery code do not work here. No code? On a device where this vault is already open: Settings → Security → Two-step sign-in → Turn off. Then sign in here again."
+              : "Gizli Anahtar ve kurtarma kodu burada çalışmaz. Kodun yoksa: bu kasanın açık olduğu bir cihazda Ayarlar → Güvenlik → İki adımlı doğrulama → Kapat'a bas, sonra buradan yeniden giriş yap."}
+          </p>
           <button className="primary" type="submit" disabled={!totp.trim() || totpBusy}>{v.t("action.unlock")}</button>
           <button className="ghost" type="button" onClick={onClose}>{v.t("action.cancel")}</button>
         </form>
@@ -2099,14 +2159,15 @@ function ResetModal() {
   const [confirm, setConfirm] = useState("");
   const [code, setCode] = useState("");
   const [showCode, setShowCode] = useState(false);
-  const [verified, setVerified] = useState(Boolean(offer?.oobCode));
+  const [verified, setVerified] = useState(Boolean(offer?.oobCode || offer?.verified));
   // v1.2.30: e-mail link → Firebase's page sets a temporary password → typed here proves the e-mail, then the new master password.
-  const [linkStep, setLinkStep] = useState(false);
+  const [linkStep, setLinkStep] = useState(Boolean(offer?.fromLink));
   const [linkPass, setLinkPass] = useState("");
   useEffect(() => {
     setEmail(offer?.email || "");
-    setVerified(Boolean(offer?.oobCode));
-  }, [offer?.email, offer?.oobCode]);
+    setVerified(Boolean(offer?.oobCode || offer?.verified));
+    if (offer?.fromLink) setLinkStep(true);
+  }, [offer?.email, offer?.oobCode, offer?.verified, offer?.fromLink]);
   if (!offer) return null;
   return (
     // v1.2.28: always above the lock screen / «Kasanı aç» card (z 40) — it opened behind it on the Mac and could not be used
@@ -2115,20 +2176,21 @@ function ResetModal() {
         <ModalCloseBtn onClose={() => v.clearReset()} />
         <div className="brand"><BrandMark /><strong>{v.t("app.name")}</strong></div>
         <h2>{v.t("auth.resetTitle")}</h2>
-        <p className="muted">{v.t("auth.resetHint")}</p>
+        {!(offer.fromLink && !verified) && <p className="muted">{v.t("auth.resetHint")}</p>}
         <IconField icon={<Mail size={14} strokeWidth={1.75} />} label={v.t("auth.email")}>
           <div className="input-wrap"><Mail /><input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></div>
         </IconField>
-        {!verified && <button className="primary" data-testid="reset-send" onClick={() => void v.sendResetLink(email).then(() => setLinkStep(true)).catch(() => undefined)}>{v.t("auth.resetSend")}</button>}
+        {!verified && !linkStep && <button className="primary" data-testid="reset-send" onClick={() => void v.sendResetLink(email).then(() => setLinkStep(true)).catch(() => undefined)}>{v.t("auth.resetSend")}</button>}
         {!verified && !linkStep && <button type="button" className="link-btn" data-testid="reset-link-have" onClick={() => setLinkStep(true)}>{v.t("auth.resetLinkHave")}</button>}
         {!verified && linkStep && (
           <div className="reset-link-step stack" data-testid="reset-link-step">
-            <p className="muted">{v.t("auth.resetSentSteps")}</p>
+            <p className="muted">{v.t(offer.fromLink ? "auth.resetBack" : "auth.resetSentSteps")}</p>
             <IconField icon={<KeyRound size={14} strokeWidth={1.75} />} label={v.t("auth.resetLinkPass")}>
               <input type="password" data-testid="reset-link-pass" value={linkPass} onChange={(e) => setLinkPass(e.target.value)} autoComplete="off"
                 onKeyDown={(e) => { if (e.key === "Enter" && linkPass) void v.verifyResetLink(email, linkPass).then((next) => { setEmail(next); setVerified(true); setLinkPass(""); }).catch(() => undefined); }} />
             </IconField>
             <button className="primary" data-testid="reset-link-verify" disabled={!linkPass} onClick={() => void v.verifyResetLink(email, linkPass).then((next) => { setEmail(next); setVerified(true); setLinkPass(""); }).catch(() => undefined)}>{v.t("auth.resetLinkVerify")}</button>
+            <button type="button" className="link-btn" data-testid="reset-resend" onClick={() => void v.sendResetLink(email).catch(() => undefined)}>{v.t("auth.resetResend")}</button>
           </div>
         )}
         {!verified && <button className="ghost" onClick={() => void v.verifyResetGoogle(email).then((next) => { setEmail(next); setVerified(true); }).catch(() => undefined)}>{v.t("auth.resetGoogle")}</button>}
@@ -2589,7 +2651,7 @@ function AutoCategorizeModal({ accountId, onClose }: { accountId: string; onClos
   async function apply() {
     const assign = plan.groups.map(([cat, list]) => ({ name: cat, ids: list.filter((it) => !off.has(it.id)).map((it) => it.id) })).filter((p) => p.ids.length);
     setBusy("0");
-    const total = await v.bulkAssignCategories(accountId, assign, (d, t) => setBusy(`${d}/${t}`));
+    const total = await v.bulkAssignCategories(accountId, assign, (d, t) => setBusy(`${d}/${t}`), "auto");
     setBusy("");
     v.setToast({ text: en ? `${total} records categorized.` : `${total} kayıt kategorilendi.` });
     onClose();
@@ -2600,8 +2662,8 @@ function AutoCategorizeModal({ accountId, onClose }: { accountId: string; onClos
         <ModalCloseBtn onClose={close} testId="auto-cat-close" />
         <div className="brand"><span className="badge-icon personal"><Sparkles size={18} /></span><h2>{en ? "Auto-categorize" : "Otomatik kategorile"}</h2></div>
         <p className="muted">{en
-          ? `${rows.length} uncategorized records in this account. Suggestions come from each record's address and name, worked out on this device only. Untick what is wrong, then apply.`
-          : `Bu hesapta ${rows.length} kategorisiz kayıt var. Öneriler her kaydın adresine ve adına bakılarak yalnızca bu cihazda çıkarıldı. Yanlış olanların işaretini kaldır, sonra uygula.`}</p>
+          ? `${rows.length} uncategorized records in this account. Suggestions come from each record's address and name, worked out on this device only. Records that fit no rule go to «${MISC_CATEGORY}». Untick what is wrong, then apply. A category you change by hand later stays as you set it.`
+          : `Bu hesapta ${rows.length} kategorisiz kayıt var. Öneriler her kaydın adresine ve adına bakılarak yalnızca bu cihazda çıkarıldı; hiçbir kurala uymayanlar «${MISC_CATEGORY}» grubuna gider. Yanlış olanların işaretini kaldır, sonra uygula. Sonradan elle değiştirdiğin kategori olduğu gibi kalır.`}</p>
         <div className="auto-cat-list">
           {plan.groups.map(([cat, list]) => {
             const on = list.filter((it) => !off.has(it.id)).length;
@@ -2643,9 +2705,78 @@ function AutoCategorizeModal({ accountId, onClose }: { accountId: string; onClos
   );
 }
 
+// v1.2.53 «Yanlış kategorileri düzelt»: records the automatic tool placed in a category their address does not fit.
+// Grouped by the new category; each row shows where it is now. Records whose category was chosen by hand never appear.
+function CategoryFixModal({ groups, onApply, onClose }: {
+  groups: [string, { row: OpenItem; from: string }[]][];
+  onApply: (plan: { name: string; ids: string[] }[], onProgress: (d: number, t: number) => void) => Promise<number>;
+  onClose: () => void;
+}) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const close = useCallback(() => onClose(), [onClose]);
+  useDismissable(close);
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<string | null>(groups[0]?.[0] ?? null);
+  const [busy, setBusy] = useState("");
+  const total = groups.reduce((n, [, l]) => n + l.length, 0);
+  const chosen = groups.reduce((n, [, l]) => n + l.filter((x) => !off.has(x.row.id)).length, 0);
+  async function apply() {
+    const plan = groups.map(([cat, l]) => ({ name: cat, ids: l.filter((x) => !off.has(x.row.id)).map((x) => x.row.id) })).filter((p) => p.ids.length);
+    setBusy("0");
+    const n = await onApply(plan, (d, t) => setBusy(`${d}/${t}`));
+    setBusy("");
+    v.setToast({ text: en ? `${n} records moved to the right category.` : `${n} kayıt doğru kategoriye taşındı.` });
+    onClose();
+  }
+  return (
+    <div className="modal-back" data-testid="cat-fix-modal" onClick={(e) => { if (e.target === e.currentTarget && !busy) close(); }}>
+      <div className="modal stack auto-cat" style={{ position: "relative" }}>
+        <ModalCloseBtn onClose={close} testId="cat-fix-close" />
+        <div className="brand"><span className="badge-icon personal"><Wand2 size={18} /></span><h2>{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}</h2></div>
+        <p className="muted">{en
+          ? `${total} records were placed automatically in a category their address does not fit. Categories you chose by hand are never touched. Untick what should stay, then apply.`
+          : `${total} kayıt otomatik olarak adresine uymayan bir kategoriye konmuş. Elle seçtiğin kategorilere hiç dokunulmaz. Kalmasını istediklerinin işaretini kaldır, sonra uygula.`}</p>
+        <div className="auto-cat-list">
+          {groups.map(([cat, list]) => {
+            const on = list.filter((x) => !off.has(x.row.id)).length;
+            return (
+              <div key={cat} className="auto-cat-group" data-testid="cat-fix-group">
+                <div className="auto-cat-head">
+                  <input type="checkbox" checked={on === list.length} ref={(el) => { if (el) el.indeterminate = on > 0 && on < list.length; }} onChange={() => { const next = new Set(off); for (const x of list) { if (on === list.length) next.add(x.row.id); else next.delete(x.row.id); } setOff(next); }} />
+                  <strong>→ {cat}</strong>
+                  <span className="pill">{on}/{list.length}</span>
+                  <button type="button" className="ghost small" onClick={() => setOpen(open === cat ? null : cat)}>{open === cat ? (en ? "Hide" : "Gizle") : (en ? "Show" : "Göster")}</button>
+                </div>
+                {open === cat && (
+                  <div className="auto-cat-items">
+                    {list.map((x) => (
+                      <label key={x.row.id} className="auto-cat-item">
+                        <input type="checkbox" checked={!off.has(x.row.id)} onChange={() => { const next = new Set(off); if (next.has(x.row.id)) next.delete(x.row.id); else next.add(x.row.id); setOff(next); }} />
+                        <span>{x.row.data.name || x.row.data.url}</span>
+                        <span className="muted small">{en ? "now: " : "şu an: "}{x.from}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="row">
+          <button type="button" className="primary" data-testid="cat-fix-apply" disabled={!chosen || !!busy} onClick={() => void apply()}>
+            {busy ? <><Loader2 className="spin" size={14} />{busy}</> : <><Wand2 size={14} />{en ? `Move ${chosen}` : `${chosen} kaydı taşı`}</>}
+          </button>
+          <button type="button" className="ghost" disabled={!!busy} onClick={close}>{v.t("action.cancel")}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // v1.2.17: internal fields never show in the record details («ekipCats» appeared there); the rest get plain names.
 const FIELD_HIDDEN = new Set([
-  "ekipCats", "ekipShare", "importedFolder", "bmCat", "noteHtml", "noteImages", "fileDataB64", "fileMime", "fileSize", "tags",
+  "catBy", "bmCatBy", "ekipCats", "ekipShare", "importedFolder", "bmCat", "noteHtml", "noteImages", "fileDataB64", "fileMime", "fileSize", "tags",
   "expiryCategory", "remindDaysBefore", "subCurrency", "docTypeName", "passwordChangedAt", "allDay", "color", "interval",
   "recurrence", "recurrenceEndType", "recurrenceUntil", "recurrenceCount", "leadTime", "eventDate", "startTime", "endTime", "pm169",
   "customFields", "idKind", "billSame",
@@ -2826,7 +2957,9 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
   const own = useMemo(() => { const ids = new Set((acc?.items || []).map((it) => it.id)); return rows.filter((it) => ids.has(it.id)); }, [rows, acc]);
   const counts = useMemo(() => bmCounts(own), [own]);
   const autoN = useMemo(() => bmSuggestions(own).reduce((n, [, l]) => n + l.length, 0), [own]);
-  const titleN = useMemo(() => own.filter((it) => cleanTitle(it.data.name, it.data.url)).length, [own]);
+  const titleN = useMemo(() => own.filter((it) => bookmarkTitle(it.data.name, it.data.url)).length, [own]);
+  const bmFix = useMemo(() => bmFixes(own), [own]);
+  const bmFixN = bmFix.reduce((n, [, l]) => n + l.length, 0);
   const subs = useMemo(() => {
     if (chip === "__all" || chip === "__none") return [] as [string, number][];
     const p = bmParent(chip);
@@ -2837,12 +2970,12 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
     }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "tr"));
   }, [own, chip]);
-  const [modal, setModal] = useState<null | "auto" | "title" | "new">(null);
+  const [modal, setModal] = useState<null | "auto" | "title" | "new" | "fix">(null);
   const [menu, setMenu] = useState<{ cat: string; x: number; y: number } | null>(null);
   const [rename, setRename] = useState<{ cat: string; name: string } | null>(null);
   async function renameCat(from: string, to: string) {
     const target = to.trim().replace(/\s*\/\s*/g, BM_SEP);
-    const changes = own.filter((it) => inBmCat(it.data, from)).map((it) => ({ id: it.id, fields: { [BM_FIELD]: target ? target + bmCatOf(it.data).slice(from.length) : "-" } }));
+    const changes = own.filter((it) => inBmCat(it.data, from)).map((it) => ({ id: it.id, fields: { [BM_FIELD]: target ? target + bmCatOf(it.data).slice(from.length) : "-", [BM_BY]: "user" } }));
     const n = await v.bulkSetFields(accountId, changes);
     v.setToast({ text: target ? (en ? `${n} bookmarks moved to ${target}.` : `${n} yer imi «${target}» kategorisine taşındı.`) : (en ? `Category removed from ${n} bookmarks.` : `${n} yer iminin kategorisi kaldırıldı.`) });
     if (chip === from || chip.startsWith(from + BM_SEP)) setChip(target ? target : "__all");
@@ -2860,6 +2993,7 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
       {counts.none > 0 && <button type="button" role="tab" data-testid="bm-chip-none" className={chip === "__none" ? "cat-chip on" : "cat-chip"} onClick={() => setChip("__none")}>{en ? "Uncategorized" : "Kategorisiz"}<span className="cat-chip-n">{counts.none}</span></button>}
       {autoN > 0 && <button type="button" className="cat-chip auto" data-testid="bm-auto" onClick={() => setModal("auto")}><Sparkles size={14} />{en ? "Auto-sort" : "Otomatik ayır"}<span className="cat-chip-n">{autoN}</span></button>}
       {titleN > 0 && <button type="button" className="cat-chip auto" data-testid="bm-title" onClick={() => setModal("title")}><Type size={14} />{en ? `Tidy ${titleN} titles` : `${titleN} başlığı düzelt`}</button>}
+      {bmFixN > 0 && <button type="button" className="cat-chip auto" data-testid="bm-fix" onClick={() => setModal("fix")}><Wand2 size={14} />{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}<span className="cat-chip-n">{bmFixN}</span></button>}
       <button type="button" className="cat-chip add" data-testid="bm-cat-add" onClick={() => setModal("new")}><Plus size={14} />{en ? "Category" : "Kategori"}</button>
       {subs.length > 0 && (
         <div className="cat-subrow">
@@ -2891,6 +3025,7 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
         </div>
       )}
       {modal === "title" && <TitleCleanModal accountId={accountId} only="bookmark" onClose={() => setModal(null)} />}
+      {modal === "fix" && <CategoryFixModal groups={bmFix} onClose={() => setModal(null)} onApply={(plan, p) => v.bulkSetFields(accountId, plan.flatMap((g) => g.ids.map((id) => ({ id, fields: { [BM_FIELD]: g.name, [BM_BY]: "auto" } }))), p)} />}
       {modal === "auto" && <BookmarkAutoModal accountId={accountId} rows={own} onClose={() => setModal(null)} />}
       {modal === "new" && <BookmarkCatModal accountId={accountId} rows={own} cats={counts.named.map(([n]) => n)} onClose={() => setModal(null)} onDone={(c) => setChip(c)} />}
     </div>
@@ -2909,7 +3044,7 @@ function BookmarkAutoModal({ accountId, rows, onClose }: { accountId: string; ro
   const chosen = plan.reduce((n, [, l]) => n + l.filter((it) => !off.has(it.id)).length, 0);
   async function apply() {
     setBusy("0");
-    const changes = plan.flatMap(([cat, l]) => l.filter((it) => !off.has(it.id)).map((it) => ({ id: it.id, fields: { [BM_FIELD]: cat } })));
+    const changes = plan.flatMap(([cat, l]) => l.filter((it) => !off.has(it.id)).map((it) => ({ id: it.id, fields: { [BM_FIELD]: cat, [BM_BY]: "auto" } })));
     const n = await v.bulkSetFields(accountId, changes, (d, t) => setBusy(`${d}/${t}`));
     setBusy("");
     v.setToast({ text: en ? `${n} bookmarks sorted.` : `${n} yer imi kategorilere ayrıldı.` });
@@ -2976,7 +3111,7 @@ function BookmarkCatModal({ accountId, rows, cats, onClose, onDone }: { accountI
     const cat = name.trim().replace(/\s*\/\s*/g, BM_SEP);
     if (!cat || !sel.size) return;
     setBusy(true);
-    const n = await v.bulkSetFields(accountId, [...sel].map((id) => ({ id, fields: { [BM_FIELD]: cat } })));
+    const n = await v.bulkSetFields(accountId, [...sel].map((id) => ({ id, fields: { [BM_FIELD]: cat, [BM_BY]: "user" } })));
     setBusy(false);
     v.setToast({ text: en ? `${n} bookmarks put in ${cat}.` : `${n} yer imi «${cat}» kategorisine eklendi.` });
     onDone(bmParent(cat));
@@ -3125,6 +3260,15 @@ function VaultList() {
     const rows = active.items.filter((it) => !it.deletedAt && !["card", "bank", "identity", "bookmark"].includes(it.data.kind) && chipKeysOf(it, cats).length === 0);
     return rows.length ? groupSuggestions(rows).groups.reduce((n, [, list]) => n + list.length, 0) : 0;
   }, [active]);
+  // v1.2.53: records the automatic tool put in a category their address does not fit (own categories never listed).
+  const [fixOpen, setFixOpen] = useState(false);
+  const fixGroups = useMemo(() => {
+    if (!active || active.source === "ekip") return [] as [string, { row: OpenItem; from: string }[]][];
+    const cats = active.cats || [];
+    const rows = active.items.filter((it) => !it.deletedAt && !["card", "bank", "identity", "bookmark"].includes(it.data.kind) && it.data.categoryId);
+    return planCategoryFixes(rows, (it) => chipKeysOf(it, cats)[0] || "");
+  }, [active]);
+  const fixCount = fixGroups.reduce((n, [, l]) => n + l.length, 0);
   // v1.2.15: «Sık kullandıkların» on Favoriler — records you open / copy most, even if not starred.
   const frequent = useMemo(() => (v.view === "quick" && !v.query.trim() && active ? topUsed(active.items.filter((it) => !it.deletedAt), 8) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3251,6 +3395,12 @@ function VaultList() {
             {titleOpen && active && <TitleCleanModal accountId={active.accountId} only={titleKind} onClose={() => setTitleOpen(false)} />}
             {dupOpen && active && <DuplicatesModal accountId={active.accountId} onClose={() => setDupOpen(false)} />}
             {autoOpen && active && <AutoCategorizeModal accountId={active.accountId} onClose={() => setAutoOpen(false)} />}
+            {active && fixCount > 0 && (
+              <button type="button" className="cat-chip auto" data-testid="cat-chip-fix" onClick={() => setFixOpen(true)}>
+                <Wand2 size={14} />{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}<span className="cat-chip-n">{fixCount}</span>
+              </button>
+            )}
+            {fixOpen && active && <CategoryFixModal groups={fixGroups} onClose={() => setFixOpen(false)} onApply={(plan, p) => v.bulkAssignCategories(active.accountId, plan, p, "auto")} />}
             {catModal && active && <CategoryModal accountId={active.accountId} existing={null} cats={active.cats || []} onClose={() => setCatModal(false)} />}
             {chipMenu && (() => {
               const owner = v.accounts.find((a) => (a.cats || []).some((c) => c.id === chipMenu.cat.id));
@@ -3902,7 +4052,7 @@ function TitleCleanModal({ accountId, onClose, only }: { accountId: string; onCl
   const close = useCallback(() => onClose(), [onClose]);
   useDismissable(close);
   // v1.2.17: bookmarks are tidied from their own section; passwords never mix with them.
-  const rows = useMemo(() => (acc?.items || []).filter((it) => !it.deletedAt && (only ? it.data.kind === only : it.data.kind !== "bookmark")).map((it) => ({ it, next: cleanTitle(it.data.name, it.data.url) || "" })).filter((r) => r.next), [acc, only]);
+  const rows = useMemo(() => (acc?.items || []).filter((it) => !it.deletedAt && (only ? it.data.kind === only : it.data.kind !== "bookmark")).map((it) => ({ it, next: (only === "bookmark" ? bookmarkTitle(it.data.name, it.data.url) : cleanTitle(it.data.name, it.data.url)) || "" })).filter((r) => r.next), [acc, only]);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
@@ -5757,7 +5907,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.49/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.50/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

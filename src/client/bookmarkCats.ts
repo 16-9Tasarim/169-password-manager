@@ -1,6 +1,6 @@
 // v1.2.17: bookmarks have their OWN categories (field «bmCat»), separate from password categories.
 // Imported browser folders become the starting category; auto-sort reuses the on-device rules.
-import { suggestCategory } from "@/client/autoCategory";
+import { isAdultRecord, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
 import type { EntryData } from "@/client/types";
 
 export const BM_FIELD = "bmCat";
@@ -49,16 +49,25 @@ export function inBmCat(data: Pick<EntryData, "fields">, cat: string) {
   return c === cat || c.startsWith(cat + BM_SEP);
 }
 
-/** Suggestions for uncategorized bookmarks, grouped by category (largest first). */
+/** v1.2.53: who set the bookmark's category: "auto" (auto-sort) or "user" (by hand; never changed automatically again). */
+export const BM_BY = "bmCatBy";
+
+/** Suggestions for uncategorized bookmarks, grouped by category (largest first).
+ *  v1.2.53: what fits no rule goes to «Çeşitli» (adult sites stay out); a bookmark left uncategorized on purpose («-») is skipped. */
 export function bmSuggestions<T extends { id: string; data: Pick<EntryData, "name" | "url" | "logins" | "note" | "fields"> }>(rows: T[]) {
   const groups = new Map<string, T[]>();
   for (const r of rows) {
-    if (bmCatOf(r.data)) continue;
-    const s = suggestCategory(r.data);
+    if (bmCatOf(r.data) || (r.data.fields?.[BM_FIELD] || "").trim() === "-" || r.data.fields?.[BM_BY] === "user") continue;
+    const s = suggestCategory(r.data) || (isAdultRecord(r.data) ? null : MISC_CATEGORY);
     if (!s) continue;
     const list = groups.get(s) || [];
     list.push(r);
     groups.set(s, list);
   }
-  return [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+  return [...groups.entries()].sort((a, b) => (a[0] === MISC_CATEGORY ? 1 : b[0] === MISC_CATEGORY ? -1 : b[1].length - a[1].length));
+}
+
+/** v1.2.53 «Yanlış kategorileri düzelt» for bookmarks: only those the auto-sort placed, never one moved by hand. */
+export function bmFixes<T extends { id: string; data: Pick<EntryData, "name" | "url" | "logins" | "note" | "fields"> }>(rows: T[]) {
+  return planCategoryFixes(rows.filter((r) => r.data.fields?.[BM_BY] === "auto"), (r) => bmCatOf(r.data));
 }

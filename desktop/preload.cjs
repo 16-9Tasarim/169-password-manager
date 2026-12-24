@@ -143,6 +143,15 @@ const desktop = {
   secretKeyClear(email) {
     return ipcRenderer.invoke("pm169:secret-key-clear", email);
   },
+  deviceKeySave(id, key) {
+    return ipcRenderer.invoke("pm169:device-key-save", id, key);
+  },
+  deviceKeyRead(id) {
+    return ipcRenderer.invoke("pm169:device-key-read", id);
+  },
+  deviceKeyClear(id) {
+    return ipcRenderer.invoke("pm169:device-key-clear", id);
+  },
   offlineCacheSave(email, bundleJson) {
     return ipcRenderer.invoke("pm169:offline-cache-save", email, bundleJson);
   },

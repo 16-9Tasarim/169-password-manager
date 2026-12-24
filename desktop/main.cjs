@@ -1162,6 +1162,52 @@ ipcMain.handle("pm169:secret-key-clear", (_event, email) => {
   return true;
 });
 
+// v1.2.52: the key that opens a remembered vault. The vault data stays in the app's browser storage, its key only here,
+// sealed by the OS (DPAPI / Keychain / libsecret): copying the browser storage alone is no longer enough.
+function deviceKeyFile() {
+  return path.join(app.getPath("userData"), "device-keys.json");
+}
+
+function readDeviceKeyStore() {
+  try {
+    return JSON.parse(fs.readFileSync(deviceKeyFile(), "utf8")) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDeviceKeyStore(store) {
+  fs.mkdirSync(app.getPath("userData"), { recursive: true });
+  fs.writeFileSync(deviceKeyFile(), JSON.stringify(store), { mode: 0o600 });
+}
+
+ipcMain.handle("pm169:device-key-save", (_event, id, key) => {
+  const norm = String(id || "").toLowerCase();
+  const val = String(key || "");
+  if (!norm || !val || !safeStorage.isEncryptionAvailable()) return false;
+  const store = readDeviceKeyStore();
+  store[norm] = safeStorage.encryptString(val).toString("base64");
+  writeDeviceKeyStore(store);
+  return true;
+});
+
+ipcMain.handle("pm169:device-key-read", (_event, id) => {
+  const packed = readDeviceKeyStore()[String(id || "").toLowerCase()];
+  if (!packed || !safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(packed, "base64"));
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle("pm169:device-key-clear", (_event, id) => {
+  const store = readDeviceKeyStore();
+  delete store[String(id || "").toLowerCase()];
+  writeDeviceKeyStore(store);
+  return true;
+});
+
 function offlineCachePath(email) {
   const hash = nodeCrypto.createHash("sha256").update(String(email || "").toLowerCase()).digest("hex");
   const dir = path.join(app.getPath("userData"), "offline-cache");

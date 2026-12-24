@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
 import {
   createSelfContainedOfflineBackup,
+  unlockSelfContainedOfflineBackup,
   listOfflineBackups,
   saveOfflineBackup,
   type RotatingBackupSummary,
@@ -34,8 +35,11 @@ export async function makeOfflineBackup(account: Account) {
     secretKey: sk,
     vaultKeyRaw32: vk.raw,
     itemCount: live.length,
-    payload: { email, items: live.map((i) => ({ id: i.id, data: i.data })), savedAt: new Date().toISOString() },
+    payload: { email, twoFactor: Boolean(account.secrets?.totpEnabled && account.secrets.totpSecret), items: live.map((i) => ({ id: i.id, data: i.data })), savedAt: new Date().toISOString() },
   });
+  // v1.2.52: saving also removes the older, weaker backups, so prove first that this one opens and is complete.
+  const check = await unlockSelfContainedOfflineBackup<{ items?: unknown[] }>({ backup: envelope, pin: account.vaultRaw, secretKey: sk });
+  if (check.payload.items?.length !== live.length) throw new Error("backup_check_failed");
   const summary = await saveOfflineBackup(email, envelope);
   try { window.localStorage.setItem(`pm169.autoBackupAt.${email}`, String(Date.now())); } catch { /* blocked */ }
   return summary;

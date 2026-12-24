@@ -26,7 +26,9 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
   const email = account.user.email;
 
   const [fingerprint, setFingerprint] = useState<string>("");
-  const [emailRecoveryOn, setEmailRecoveryOn] = useState<boolean>(false);
+  // null = not known yet (still reading, or offline)
+  const [emailRecoveryOn, setEmailRecoveryOn] = useState<boolean | null>(account.source === "local" ? null : false);
+  const [emailRecoveryBusy, setEmailRecoveryBusy] = useState<boolean>(false);
   const [rememberDevice, setRememberDevice] = useState<boolean>(() => getRememberDevicePreference(email));
   const [v2Done, setV2Done] = useState<boolean>(account.user.secretKeyVersion === 2);
   const [newPin, setNewPin] = useState<string>("");
@@ -45,6 +47,18 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
     return () => { alive = false; };
   }, [email, account.user.publicKey]);
 
+  // v1.2.51: show what is really stored; the switch used to say «off» even when the recovery copy existed.
+  useEffect(() => {
+    if (account.source !== "local") return;
+    let alive = true;
+    setEmailRecoveryOn(null);
+    void import("@/lib/firebaseVault")
+      .then(({ readEmailRecovery }) => readEmailRecovery(email))
+      .then((copy) => { if (alive) setEmailRecoveryOn(Boolean(copy)); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [email, account.source]);
+
   async function startUpgrade() {
     if (!account.privateKey) {
       v.setToast({ text: en ? "Unlock your vault first." : "Önce kasanı açmalısın.", tone: "error" });
@@ -52,8 +66,8 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
     }
     // v1.2.48: no default PIN ("1234" was filled in when the box was left empty).
     const pinToUse = newPin.trim();
-    if (pinToUse.length < 4) {
-      v.setToast({ text: en ? "PIN must be at least 4 characters." : "Kasa şifresi en az 4 karakter olmalı.", tone: "error" });
+    if (pinToUse.length < 6) {
+      v.setToast({ text: en ? "Vault password must be at least 6 characters." : "Kasa şifresi en az 6 karakter olmalı.", tone: "error" });
       return;
     }
     setBusy(true);
@@ -89,7 +103,7 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
     setBusy(true);
     try {
       const pinToUse = newPin.trim();
-      if (pinToUse.length < 4) { setBusy(false); return; }
+      if (pinToUse.length < 6) { setBusy(false); return; }
       let adapters: MigrationV2Adapters;
       if (account.source === "demo") {
         let memDoc: VaultUserV2Doc | null = null;
@@ -157,17 +171,15 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
       );
       if (!ok) return;
     }
-    setEmailRecoveryOn(next);
-    if (account.source !== "demo") {
-      try {
-        const { getCurrentFirebaseUid, setEmailRecoveryPreferenceV2 } = await import("@/lib/firebaseVault");
-        const uid = await getCurrentFirebaseUid(email);
-        if (uid) {
-          await setEmailRecoveryPreferenceV2(uid, email, next, account.privateKey || undefined);
-        }
-      } catch {
-        /* ignore if offline */
-      }
+    if (account.source !== "local") { setEmailRecoveryOn(next); return; }
+    setEmailRecoveryBusy(true);
+    try {
+      await v.setEmailReset(email, next);
+      setEmailRecoveryOn(next);
+    } catch {
+      v.setToast({ text: en ? "Could not be saved. Check your connection and try again." : "Kaydedilemedi. İnternetini kontrol edip tekrar dene.", tone: "error" });
+    } finally {
+      setEmailRecoveryBusy(false);
     }
   }
 
@@ -185,6 +197,8 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
         </div>
       </div>
 
+      {account.source === "local" && account.secrets.totpEnabled && <TwoStepRow email={email} />}
+
       <div className="set-row" style={{ flexWrap: "wrap", gap: 10 }}>
         <div className="set-row-info">
           <strong>{v2Done ? (en ? "Crypto v2 Active" : "Güçlü şifreleme açık") : (en ? "Upgrade Vault to Crypto v2" : "Güçlü şifrelemeye geç")}</strong>
@@ -199,7 +213,7 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
             type="password"
             value={newPin}
             onChange={(e) => setNewPin(e.target.value)}
-            placeholder={en ? "New PIN (4+)" : "Yeni PIN (4+)"}
+            placeholder={en ? "New password (6+)" : "Yeni şifre (6+)"}
             aria-label={en ? "New PIN for Crypto v2" : "Yeni PIN"}
             style={{ width: 130 }}
           />
@@ -238,23 +252,24 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
         <div className="set-row-info">
           <strong style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <ShieldAlert size={14} />
-            {en ? "Email Password Reset (Default: OFF)" : "E-posta ile Sıfırlama (Varsayılan: KAPALI)"}
+            {en ? "Reset the master password by e-mail" : "Ana şifreyi e-posta ile sıfırlama"}
           </strong>
           <span>
             {en
-              ? "When enabled, vault security is bounded by your email account security. Turning off removes private/recovery."
-              : "Açıldığında kasa güvenliği e-posta hesabınızın güvenliğine iner. Kapatıldığında eski e-posta kurtarma belgesi silinir."}
+              ? "On: if you forget it, a link sent to your e-mail resets it, but whoever gets into your e-mail can open the vault too. Off: a forgotten master password cannot be reset by e-mail."
+              : "Açık: şifreni unutursan e-postana gelen bağlantıyla sıfırlarsın, ama e-postana giren biri kasanı da açabilir. Kapalı: unutulan şifre e-postayla sıfırlanamaz."}
           </span>
         </div>
         <label className="row" style={{ gap: 8, cursor: "pointer" }}>
           <input
             type="checkbox"
             data-testid="email-recovery-toggle"
-            checked={emailRecoveryOn}
+            checked={emailRecoveryOn === true}
+            disabled={emailRecoveryOn === null || emailRecoveryBusy}
             onChange={(e) => void toggleEmailRecovery(e.target.checked)}
           />
           <span style={{ fontSize: 12, fontWeight: 600 }}>
-            {emailRecoveryOn ? (en ? "ON" : "AÇIK") : (en ? "OFF" : "KAPALI")}
+            {emailRecoveryOn === null ? "…" : emailRecoveryOn ? (en ? "On" : "Açık") : (en ? "Off" : "Kapalı")}
           </span>
         </label>
       </div>
@@ -297,5 +312,48 @@ export function CryptoV2SecurityCard({ account }: { account: Account }) {
         />
       )}
     </section>
+  );
+}
+
+/** Only shown while two-step sign-in is on: new devices ask for a code, and this is where it can be turned off. */
+export function TwoStepRow({ email }: { email: string }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [ask, setAsk] = useState(false);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function turnOff() {
+    if (!password || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await v.turnOffTwoFactor(email, password);
+      v.setToast({ text: en ? "Two-step sign-in is off. Sign in again on your other device." : "İki adımlı doğrulama kapandı. Diğer cihazında yeniden giriş yap.", tone: "ok" });
+    } catch (err) {
+      setError(err instanceof Error && err.message === "bad_password"
+        ? (en ? "Wrong master password." : "Ana şifre yanlış.")
+        : (en ? "Could not be turned off. Check your connection and try again." : "Kapatılamadı. İnternetini kontrol edip tekrar dene."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="set-row" data-testid="two-step-row" style={{ flexWrap: "wrap", gap: 10 }}>
+      <div className="set-row-info">
+        <strong>{en ? "Two-step sign-in: on" : "İki adımlı doğrulama: açık"}</strong>
+        <span>{en
+          ? "New devices ask for a 6-digit code from an authenticator app. If you never added it to such an app, turn it off."
+          : "Yeni cihazlar, doğrulama uygulamasındaki 6 haneli kodu ister. Böyle bir uygulamaya eklemediysen kapat."}</span>
+        {error && <span role="alert" style={{ color: "var(--danger, #f87171)" }}>{error}</span>}
+      </div>
+      {ask ? (
+        <form className="row" style={{ gap: 8, flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); void turnOff(); }}>
+          <input type="password" autoFocus data-testid="two-step-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={en ? "Master password" : "Ana şifre"} aria-label={en ? "Master password" : "Ana şifre"} style={{ width: 170 }} />
+          <button type="submit" className="primary" data-testid="two-step-confirm" disabled={!password || busy}>{en ? "Turn off" : "Kapat"}</button>
+          <button type="button" className="ghost" onClick={() => { setAsk(false); setPassword(""); setError(""); }}>{en ? "Cancel" : "Vazgeç"}</button>
+        </form>
+      ) : <button type="button" className="ghost" data-testid="two-step-off" onClick={() => setAsk(true)}>{en ? "Turn off" : "Kapat"}</button>}
+    </div>
   );
 }

@@ -114,7 +114,7 @@ export function FirstRunWizard() {
   async function submitSignup() {
     const cleanEmail = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) { setSignInError(errorText(v.settings.lang, "invalid-email")); return; }
-    if (password.length < 4) { setSignInError(errorText(v.settings.lang, "weak")); return; }
+    if (password.trim().length < 6) { setSignInError(errorText(v.settings.lang, "weak")); return; }
     if (password !== confirm) { setSignInError(v.t("auth.mismatch")); return; }
     setBusy(true);
     setSignInError("");

@@ -151,6 +151,8 @@ export type VaultSecrets = {
   totpSecret: string;
   totpEnabled: boolean;
   backupHashes: string[];
+  /** v1.2.51: the owner switched «reset by e-mail» off; the next unlock must not create the recovery copy again. */
+  emailResetOff?: boolean;
   masterChangedAt: string;
 };
 

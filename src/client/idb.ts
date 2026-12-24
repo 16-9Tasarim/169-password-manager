@@ -4,6 +4,8 @@ const DB = "pm169";
 
 type Remember = {
   deviceKey?: CryptoKey;
+  /** v1.2.52: the key is in the OS key store of the desktop app, not in this row. */
+  sealed?: boolean;
   vaultIv?: string;
   vaultCt?: string;
   tokenIv?: string;
@@ -71,19 +73,42 @@ export async function idbKeys(store: string) {
 
 export async function wipeAccount(email: string) {
   await Promise.all([idbDel("remember", email), idbDel("cache", email), idbDel("meta", email)]);
+  if (typeof window !== "undefined") await window.desktopBridge?.deviceKeyClear?.(email).catch(() => false);
   await phoneBioRemove(email);
   const { clearPhoneAutofill } = await import("@/native/phoneAutofill");
   await clearPhoneAutofill();
 }
 
+/** Desktop app: the key kept by the OS (made on first use). null = browser, phone or no OS key store. */
+async function osDeviceKey(id: string, create: boolean): Promise<CryptoKey | null> {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  if (!bridge?.deviceKeySave || !bridge.deviceKeyRead) return null;
+  try {
+    let raw = await bridge.deviceKeyRead(id);
+    if (!raw) {
+      if (!create) return null;
+      const made = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+      if (!(await bridge.deviceKeySave(id, made))) return null;
+      raw = await bridge.deviceKeyRead(id);
+      if (raw !== made) return null;
+    }
+    const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+    return await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } catch {
+    return null;
+  }
+}
+
 export async function saveDeviceWrap(email: string, vaultRaw: string, token: string) {
-  const deviceKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const osKey = await osDeviceKey(email, true);
+  const deviceKey = osKey ?? (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
   const vault = await encryptWith(deviceKey, vaultRaw);
   const session = await encryptWith(deviceKey, token);
   const prev = (await idbGet<Remember>("remember", email)) || {};
   await idbSet("remember", email, {
     ...prev,
-    deviceKey,
+    deviceKey: osKey ? undefined : deviceKey,
+    sealed: Boolean(osKey),
     vaultIv: vault.iv,
     vaultCt: vault.ct,
     tokenIv: session.iv,
@@ -93,9 +118,13 @@ export async function saveDeviceWrap(email: string, vaultRaw: string, token: str
 
 export async function unlockDevice(email: string) {
   const row = await idbGet<Remember>("remember", email);
-  if (!row?.deviceKey || !row.vaultIv || !row.vaultCt || !row.tokenIv || !row.tokenCt) return null;
-  const vaultRaw = await decryptWith(row.deviceKey, row.vaultIv, row.vaultCt);
-  const token = await decryptWith(row.deviceKey, row.tokenIv, row.tokenCt);
+  if (!row?.vaultIv || !row.vaultCt || !row.tokenIv || !row.tokenCt) return null;
+  const key = row.sealed ? await osDeviceKey(email, false) : row.deviceKey;
+  if (!key) return null;
+  const vaultRaw = await decryptWith(key, row.vaultIv, row.vaultCt);
+  const token = await decryptWith(key, row.tokenIv, row.tokenCt);
+  // A row from before 1.2.52 moves into the OS key store the first time it is opened in the desktop app.
+  if (!row.sealed && typeof window !== "undefined" && window.desktopBridge?.deviceKeySave) await saveDeviceWrap(email, vaultRaw, token).catch(() => undefined);
   return { vaultRaw, token, credentialId: row.credentialId || "" };
 }
 
@@ -194,7 +223,7 @@ async function decryptWith(key: CryptoKey, iv: string, ct: string) {
 }
 
 // ---- v1.2.5: remembered Ekip Merkezi private key (device-bound, AES-GCM encrypted, IndexedDB only) ----
-type EkipRemember = Remember & { ekipDeviceKey?: CryptoKey; ekipIv?: string; ekipCt?: string };
+type EkipRemember = Remember & { ekipDeviceKey?: CryptoKey; ekipSealed?: boolean; ekipIv?: string; ekipCt?: string };
 
 function bytesToB64(bytes: Uint8Array) {
   let out = "";
@@ -203,13 +232,15 @@ function bytesToB64(bytes: Uint8Array) {
 }
 
 export async function saveEkipRemember(accountId: string, pkcs8: Uint8Array) {
-  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const osKey = await osDeviceKey(accountId, true);
+  const key = osKey ?? (await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, pkcs8 as BufferSource);
   const prev = (await idbGet<EkipRemember>("remember", accountId)) || {};
   await idbSet("remember", accountId, {
     ...prev,
-    ekipDeviceKey: key,
+    ekipDeviceKey: osKey ? undefined : key,
+    ekipSealed: Boolean(osKey),
     ekipIv: bytesToB64(iv),
     ekipCt: bytesToB64(new Uint8Array(ct)),
   });
@@ -218,14 +249,18 @@ export async function saveEkipRemember(accountId: string, pkcs8: Uint8Array) {
 /** Returns the decrypted PKCS#8 bytes, or null when nothing is remembered / it cannot be decrypted. */
 export async function loadEkipRemember(accountId: string): Promise<Uint8Array | null> {
   const row = await idbGet<EkipRemember>("remember", accountId);
-  if (!row?.ekipDeviceKey || !row.ekipIv || !row.ekipCt) return null;
+  if (!row?.ekipIv || !row.ekipCt) return null;
+  const key = row.ekipSealed ? await osDeviceKey(accountId, false) : row.ekipDeviceKey;
+  if (!key) return null;
   try {
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: Uint8Array.from(atob(row.ekipIv), (c) => c.charCodeAt(0)) },
-      row.ekipDeviceKey,
+      key,
       Uint8Array.from(atob(row.ekipCt), (c) => c.charCodeAt(0)),
     );
-    return new Uint8Array(plain);
+    const bytes = new Uint8Array(plain);
+    if (!row.ekipSealed && typeof window !== "undefined" && window.desktopBridge?.deviceKeySave) await saveEkipRemember(accountId, bytes).catch(() => undefined);
+    return bytes;
   } catch {
     return null;
   }
@@ -233,7 +268,7 @@ export async function loadEkipRemember(accountId: string): Promise<Uint8Array | 
 
 export async function hasEkipRemember(accountId: string) {
   const row = await idbGet<EkipRemember>("remember", accountId);
-  return Boolean(row?.ekipDeviceKey && row.ekipIv && row.ekipCt);
+  return Boolean((row?.ekipDeviceKey || row?.ekipSealed) && row.ekipIv && row.ekipCt);
 }
 
 export async function clearEkipRemember(accountId: string) {
@@ -241,6 +276,7 @@ export async function clearEkipRemember(accountId: string) {
   if (!prev) return;
   const next: EkipRemember = { ...prev };
   delete next.ekipDeviceKey;
+  delete next.ekipSealed;
   delete next.ekipIv;
   delete next.ekipCt;
   await idbSet("remember", accountId, next);

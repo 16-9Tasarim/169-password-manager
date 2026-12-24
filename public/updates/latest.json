@@ -1,19 +1,19 @@
 {
-  "version": "1.2.50",
-  "webBuildId": "v1.2.50-20261223T203706Z",
-  "releaseDate": "2026-12-23",
-  "notesTr": "Güvenlik güncellemesi: internet yokken kasa artık bu bilgisayardaki şifreli yedekten ana şifrenle açılıyor (oturumu açık hesaplarda da); tüm şifreleri CSV olarak dışa aktarmadan önce Windows Hello ya da ana şifre soruluyor; kilit penceresindeki şifresiz açma düğmesi kaldırıldı; çevrimdışı yedekler artık ana şifrenle kilitleniyor; 2 adımlı doğrulama yedek kodları güvenli yöntemle üretiliyor; Gizli Anahtar bilgisayarda hiçbir zaman açık metin saklanmıyor.",
-  "notesEn": "Security update: without internet the vault now opens from this computer's encrypted backup with your master password (also for signed-in accounts); exporting all passwords to CSV now asks for Windows Hello or the master password; the password-free unlock button on the lock window is gone; offline backups are now locked with your master password (also for signed-in accounts); 2FA backup codes use a secure random source; the Secret Key is never stored as plain text on the computer.",
+  "version": "1.2.53",
+  "webBuildId": "v1.2.53-20261224T000138Z",
+  "releaseDate": "2026-12-24",
+  "notesTr": "Kategoriler düzeldi: kaybolan kategori adları geri gelir ve bir daha silinmez; otomatik kategorileme her siteyi doğru yere koyar (en belirgin adres kazanır, uymayanlar «Çeşitli»), «Yanlış kategorileri düzelt» düğmesi, elle seçtiğin kategori bir daha otomatik değişmez; yer imi başlıklarında sitenin adı başa gelir. Güvenlik güncellemesi: ana şifre değişince eski Windows Hello kaydı silinir (Hello Ayarlar'dan bir kez yeniden açılır); e-postadaki sıfırlama sayfasından dönünce pencere doğrudan geçici şifre adımında açılır (yeniden bağlantı göndermeye döngü kalktı); çevrimdışı yedek yalnız internet yokken açılır; iki adımlı doğrulamalı hesap yeni cihazda internetsiz açılmaz; 1.2.48 öncesi zayıf yedekler silinir; hatırlanan kasa anahtarı Windows korumasında saklanır; yeni ana şifre en az 6 karakter; e-posta ile sıfırlamada diğer cihazlarda uyarı çıkar. Ayrıca: iki adımlı doğrulama Ayarlar → Güvenlik'ten kapatılabilir, e-posta sıfırlama anahtarı gerçek durumu gösterir.",
+  "notesEn": "Categories fixed: lost category names come back and are never dropped again; auto-categorize puts every site in the right place (most specific address wins, the rest go to «Çeşitli»), a «Fix wrong categories» button, a category you pick by hand is never changed automatically; bookmark titles start with the site name. Security update: after a master password change the old Windows Hello record is removed (turn Hello on again once in Settings); coming back from the e-mail reset page opens the temporary-password step directly (no more loop back to sending a link); the offline backup opens only without internet; an account with two-step sign-in cannot be opened offline on a new device; weak backups from before 1.2.48 are removed; the remembered vault key is sealed by Windows; new master passwords need 6 characters; an e-mail reset warns your other devices. Also: two-step sign-in can be turned off under Settings → Security, and the e-mail reset switch shows its real state.",
   "windowsX64": {
     "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
-    "sha256": "ed9f328d060b4f13364f5c6ab3d81c4eb9bfc7048d4d8b4e24ae5567402d8876",
-    "size": 203858085
+    "sha256": "592014aa59702c3a5c41311df96ef0a7612191e68e7285533630e24215670aec",
+    "size": 203874070
   },
   "macArm64Zip": {
-    "version": "1.2.49",
-    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.49/169-Password-Manager-mac-arm64.zip",
-    "sha256": "2d7fdd2ae14a28bf306de077842b3b277cc476e464580ff6a32e6630cfadc2ec",
-    "size": 121252827,
-    "dmgSha256": "a6d9b377830a0b4433cc6df689e5caf835873ba8492f39713609db191dc6b0e8"
+    "version": "1.2.50",
+    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.50/169-Password-Manager-mac-arm64.zip",
+    "sha256": "877ddd9bb9213d137d8e20b0f96d96d35447477fd77a44ba6344a2a7314ce7fa",
+    "size": 121222091,
+    "dmgSha256": "c0dc0bcac6ae1f5819439419d8e2cacceb8c622a1373b48668c0774fc00bea0a"
   }
 }

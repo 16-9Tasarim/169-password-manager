@@ -68,6 +68,30 @@ function copySlotFileAtomic(dir, fromFile, toSlot) {
   return destFile;
 }
 
+/** v1.2.52: true for a backup made before 1.2.48, which was locked with a fixed word instead of the master password. */
+function isWeakBackup(dir, entry) {
+  try {
+    const row = JSON.parse(fs.readFileSync(path.join(dir, entry.file), "utf8"));
+    return Boolean(row && row.formatVersion === 2 && !row.masterKdfSalt);
+  } catch {
+    return false;
+  }
+}
+
+/** Drops the weak copies once a strong one is safely on disk. An empty vault never replaces a full backup. */
+function dropWeakBackups(dir, slots, envelope) {
+  if (!envelope.masterKdfSalt) return;
+  let saved = null;
+  try { saved = JSON.parse(fs.readFileSync(path.join(dir, slots["daily-0"].file), "utf8")); } catch { return; }
+  if (saved.ct !== envelope.ct || saved.masterKdfSalt !== envelope.masterKdfSalt) return;
+  for (const slot of ALL_SLOTS) {
+    const entry = slots[slot];
+    if (slot === "daily-0" || !entry || !entry.file || !isWeakBackup(dir, entry)) continue;
+    if (!Number(envelope.itemCount) && Number(entry.itemCount)) continue;
+    delete slots[slot]; // the file itself goes with the orphan clean-up below
+  }
+}
+
 function saveRotatingBackup(baseDir, accountId, envelope, now = new Date()) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const dir = safeAccountDir(baseDir, accountId);
@@ -103,6 +127,8 @@ function saveRotatingBackup(baseDir, accountId, envelope, now = new Date()) {
     itemCount: Number(envelope.itemCount || 0),
     sizeBytes: Buffer.byteLength(serialized, "utf8"),
   };
+
+  dropWeakBackups(dir, slots, envelope);
 
   // Promote / rotate weekly-0 -> weekly-1 when ISO week advances (or initialize weekly-0)
   if (!slots["weekly-0"] || slots["weekly-0"].periodKey !== weekKey) {

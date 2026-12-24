@@ -417,6 +417,14 @@ export async function watchVaultChanges(token: string, onChange: () => void): Pr
   return () => { stopItems(); stopBlobs(); if (timer) clearTimeout(timer); };
 }
 
+/** v1.2.52: e-mail resets of the master password, live and from the last two weeks (newest events first). */
+export async function watchMasterResets(token: string, onEvents: (rows: { id: string; device: string; deviceId: string; at: string }[]) => void): Promise<() => void> {
+  const session = await sessionFromToken(token);
+  return onSnapshot(query(collection(session.db, "users", session.email, "events"), where("type", "==", "master_reset"), limit(20)), (snap) => {
+    onEvents(snap.docs.map((row) => { const d = row.data(); return { id: row.id, device: String(d.device || ""), deviceId: String(d.deviceId || ""), at: String(d.at || "") }; }));
+  }, () => undefined);
+}
+
 async function sessionFromToken(token?: string) {
   if (!token) throw new ApiError(401, "invalid_credentials");
   return vaultApp(token);
@@ -1385,10 +1393,11 @@ export async function upgradeUserSecretKey(email: string, nextAuth: string, next
   return { token: session.email, user: presentUser(session.email, next as Record<string, unknown>) };
 }
 
-export async function sendVaultPasswordReset(email: string) {
+export async function sendVaultPasswordReset(email: string, lang: "tr" | "en" = "tr") {
   const normalized = normalizeEmail(email);
   if (!normalized.includes("@")) throw new ApiError(400, "invalid_input");
   const auth = await resetAuth();
+  auth.languageCode = lang; // v1.2.52: the reset e-mail used to arrive in English
   try {
     await withTimeout(
       sendPasswordResetEmail(auth, normalized, {

@@ -71,6 +71,9 @@ declare global {
       secretKeySave?: (email: string, key: string) => Promise<boolean>;
       secretKeyRead?: (email: string) => Promise<string | null>;
       secretKeyClear?: (email: string) => Promise<boolean>;
+      deviceKeySave?: (id: string, key: string) => Promise<boolean>;
+      deviceKeyRead?: (id: string) => Promise<string | null>;
+      deviceKeyClear?: (id: string) => Promise<boolean>;
       offlineCacheSave?: (email: string, bundleJson: string) => Promise<boolean>;
       offlineCacheRead?: (email: string) => Promise<string | null>;
       offlineCacheClear?: (email: string) => Promise<boolean>;

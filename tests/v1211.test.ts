@@ -20,7 +20,10 @@ check("Auto-categorize suggests by address first, then by name; unknown stays nu
   assert.equal(suggestCategory(rec("Netflix", "https://www.netflix.com")), "Eğlence / Abonelik");
   assert.equal(suggestCategory(rec("Rastgele site", "https://ornek-firma-xyz.com")), null);
   const g = groupSuggestions([{ id: "1", data: rec("a", "instagram.com") }, { id: "2", data: rec("b", "tiktok.com") }, { id: "3", data: rec("c", "qwe.example") }]);
-  assert.equal(g.groups[0][0], "Sosyal Medya"); assert.equal(g.groups[0][1].length, 2); assert.equal(g.unknown.length, 1);
+  assert.equal(g.groups[0][0], "Sosyal Medya"); assert.equal(g.groups[0][1].length, 2);
+  // v1.2.53: an unknown site goes to «Çeşitli» (owner's choice); without it, it stays unknown.
+  assert.equal(g.groups[1][0], "Çeşitli"); assert.equal(g.unknown.length, 0);
+  assert.equal(groupSuggestions([{ id: "3", data: rec("c", "qwe.example") }], false).unknown.length, 1);
 });
 
 check("Sub-categories: «Parent › Child» names; '/' inside names stays one category", () => {

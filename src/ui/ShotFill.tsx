@@ -2,10 +2,11 @@
 // v1.2.23: «Ekran görüntüsünden doldur» — drop, paste (Ctrl+V) or pick a screenshot; the text is read on this device,
 // the app decides what it is (card, bank, identity, Wi-Fi, membership, web login) and shows every value for approval.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Eye, EyeOff, ImageUp, Loader2, ScanText, ShieldCheck, X } from "lucide-react";
+import { Camera, Check, Eye, EyeOff, ImageUp, Loader2, ScanText, ShieldCheck, X } from "lucide-react";
 import { imageFrom, readImageText } from "@/client/ocr";
 import { applyShot, fromTrDate, parseScreenshotText, SHOT_DATE_KEYS, SHOT_KIND_LABELS, shotConflicts, shotFixes, shotSame, shotScore, toTrDate, type ShotKind } from "@/client/screenshotParse";
 import type { EntryData } from "@/client/types";
+import { phoneKind } from "@/native/phoneBio";
 import { useVault } from "@/ui/state";
 
 /** Which kinds make sense for a record that already exists (a card stays a card). Empty = any. */
@@ -39,6 +40,7 @@ export function ShotFill({ base, allowed = [], onApply, listen = false, label, t
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement | null>(null);
+  const camera = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!listen) return;
@@ -77,6 +79,16 @@ export function ShotFill({ base, allowed = [], onApply, listen = false, label, t
       </button>
       <input ref={input} type="file" accept="image/*" hidden data-testid={`${testId}-input`}
         onChange={(e) => { const f = imageFrom(e.target.files); e.target.value = ""; if (f) setFile(f); }} />
+      {/* v1.2.51: Android's picker only lists saved pictures (iPhone offers the camera in the same menu). */}
+      {phoneKind() === "android" && (
+        <>
+          <button type="button" className={className} data-testid={`${testId}-camera`} onClick={() => camera.current?.click()}>
+            <Camera size={15} />{en ? "Take a photo" : "Fotoğraf çek"}
+          </button>
+          <input ref={camera} type="file" accept="image/*" capture="environment" hidden
+            onChange={(e) => { const f = imageFrom(e.target.files); e.target.value = ""; if (f) setFile(f); }} />
+        </>
+      )}
       {dragging && !file && (
         <div className="shot-drop" data-testid="shot-drop"><ImageUp size={34} /><strong>{en ? "Drop the screenshot here" : "Ekran görüntüsünü buraya bırak"}</strong><span>{en ? "It is read on this device only" : "Yalnız bu cihazda okunur"}</span></div>
       )}

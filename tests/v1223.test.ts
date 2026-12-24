@@ -114,6 +114,7 @@ check("Apply: new record gets everything; an existing record keeps what it alrea
 check("Wiring: OCR runs from the app's own files only; editor and «Ekle» offer it", () => {
   const ocr = fs.readFileSync("src/client/ocr.ts", "utf8");
   assert.ok(ocr.includes('workerPath: "/ocr/worker.min.js"') && ocr.includes('langPath: "/ocr/lang"') && ocr.includes('corePath: "/ocr/core"') && ocr.includes("workerBlobURL: false"));
+  assert.ok(ocr.includes('gzip: !onAndroidApp()') && ocr.includes('getPlatform?.() === "android"'), "Android serves the language data without .gz");
   assert.ok(!/https?:\/\//.test(ocr.replace(/\/\/.*$/gm, "")), "no remote URL in the OCR module");
   const app = fs.readFileSync("src/ui/App.tsx", "utf8");
   assert.ok(app.includes("<ShotFill") && app.includes('testId="shot-add"'));

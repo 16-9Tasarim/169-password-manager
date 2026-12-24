@@ -7,12 +7,14 @@ import { Globe, Laptop, LogOut, Puzzle, RefreshCw, ShieldAlert, Smartphone, Time
 import { api } from "@/client/api";
 import { sendNativeNotification } from "@/client/notifications";
 import {
-  describeDevice, deviceIcon, deviceId, eventLabel, isPublicMode, isStale, LOG_DAYS, PUBLIC_DIRTY_KEY, setPublicMode,
+  describeDevice, deviceIcon, deviceId, eventLabel, isPublicMode, isStale, LOG_DAYS, newMasterResets, PUBLIC_DIRTY_KEY, setPublicMode,
   type DeviceRow, type SecurityEvent,
 } from "@/client/devices";
 import { useVault, type Account } from "@/ui/state";
 
 const KNOWN_KEY = "pm169.knownDevices";
+const RESET_SEEN_KEY = "pm169.masterResetSeen";
+const readSeenResets = (): string[] => { try { const v = JSON.parse(window.localStorage.getItem(RESET_SEEN_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
 const liveAccounts = (accounts: Account[]) => accounts.filter((a) => !a.locked && a.token && a.source !== "demo" && a.source !== "ekip");
 
 export async function logSecurityEvent(account: Account | undefined, type: string, detail = "") {
@@ -84,7 +86,61 @@ export function DeviceWatch() {
     return () => { stop = true; window.clearTimeout(first); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVis); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveAccounts(v.accounts).map((a) => a.accountId).join(",")]);
-  return null;
+
+  // v1.2.52: someone reset the master password by e-mail → warn on the account's other devices.
+  const [reset, setReset] = useState<{ id: string; device: string; at: string; email: string } | null>(null);
+  const told = useRef<Set<string>>(new Set());
+  const resetKey = liveAccounts(v.accounts).map((a) => `${a.user.email}|${a.token}`).join(",");
+  useEffect(() => {
+    if (!resetKey || isPublicMode()) return;
+    let stopped = false;
+    const stops: (() => void)[] = [];
+    void (async () => {
+      const { watchMasterResets } = await import("@/lib/firebaseVault");
+      for (const pair of resetKey.split(",")) {
+        const email = pair.slice(0, pair.indexOf("|"));
+        try {
+          const stop = await watchMasterResets(pair.slice(pair.indexOf("|") + 1), (rows) => {
+            const row = newMasterResets(rows, deviceId(), readSeenResets())[0];
+            if (!row || stopped) return;
+            setReset({ id: row.id, device: row.device, at: row.at, email });
+            if (told.current.has(row.id)) return;
+            told.current.add(row.id);
+            const isEn = vRef.current.settings.lang === "en";
+            void sendNativeNotification(isEn ? "Master password was reset" : "Ana şifre sıfırlandı", isEn ? `${email} — was it you?` : `${email} — bunu sen mi yaptın?`, `pm169-reset-${row.id}`);
+          });
+          if (stopped) stop(); else stops.push(stop);
+        } catch { /* offline: seen at the next unlock */ }
+      }
+    })();
+    return () => { stopped = true; stops.forEach((stop) => stop()); };
+  }, [resetKey]);
+
+  if (!reset) return null;
+  const done = () => {
+    try { window.localStorage.setItem(RESET_SEEN_KEY, JSON.stringify([...readSeenResets(), reset.id].slice(-50))); } catch { /* ignore */ }
+    setReset(null);
+  };
+  return <ResetAlert en={en} email={reset.email} device={reset.device} at={reset.at} onMine={done} onDevices={() => { done(); v.setView("audit"); }} />;
+}
+
+/** «Ana şifren e-posta ile sıfırlandı» */
+export function ResetAlert({ en, email, device, at, onMine, onDevices }: { en: boolean; email: string; device: string; at: string; onMine: () => void; onDevices: () => void }) {
+  return (
+    <div className="modal-back key-top-back" data-testid="reset-alert">
+      <div className="modal stack" role="alertdialog" aria-modal="true" aria-labelledby="reset-alert-title" style={{ maxWidth: 460 }}>
+        <strong id="reset-alert-title" className="row" style={{ gap: 8, fontSize: 17 }}><ShieldAlert size={20} />{en ? "Your master password was reset by e-mail" : "Ana şifren e-posta ile sıfırlandı"}</strong>
+        <p style={{ margin: 0 }}>{email}<br /><span className="muted">{device} · {new Date(at).toLocaleString(en ? "en-GB" : "tr-TR", { dateStyle: "medium", timeStyle: "short" })}</span></p>
+        <p style={{ margin: 0 }}>{en
+          ? "If this was not you, someone can open your e-mail. Change your e-mail password first, then reset your master password again and sign out the devices you do not know."
+          : "Bunu sen yapmadıysan biri e-postana girebiliyor demektir. Önce e-posta şifreni değiştir, sonra ana şifreni yeniden sıfırla ve tanımadığın cihazların oturumunu kapat."}</p>
+        <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <button type="button" className="ghost" data-testid="reset-alert-devices" onClick={onDevices}>{en ? "Show my devices" : "Cihazlarımı göster"}</button>
+          <button type="button" className="primary" data-testid="reset-alert-mine" onClick={onMine}>{en ? "It was me" : "Bendim"}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** A shared-computer session that ended by closing the tab: clean up on the next visit. */
@@ -227,7 +283,7 @@ export function DevicesView() {
     if (!account?.token) return;
     await api("devices/revoke", { method: "POST", token: account.token || undefined, body: { id: d.id } });
     await logSecurityEvent(account, "device_revoked", d.name);
-    v.setToast({ text: en ? "That device will be signed out within a minute (when it is online)." : "O cihazın oturumu, internete bağlıysa bir dakika içinde kapanacak." });
+    v.setToast({ text: en ? "That device will be signed out within a few minutes, once the app is open there and online." : "O cihazda uygulama açık ve internet varsa oturum birkaç dakika içinde kapanacak." });
     void load();
   }
   async function forget(d: DeviceRow) {
@@ -268,7 +324,7 @@ export function DevicesView() {
             </div>
           ))}
         </div>
-        <p className="muted small"><ShieldAlert size={13} /> {en ? "Signing out works at once if that device is online; otherwise when it next connects." : "Oturumu kapatma, o cihaz internete bağlıysa hemen; değilse bağlandığı an çalışır."}</p>
+        <p className="muted small"><ShieldAlert size={13} /> {en ? "Signing out takes a few minutes if the app is open and online on that device; otherwise it happens when the app is next opened there." : "O cihazda uygulama açık ve internet varsa oturum birkaç dakika içinde, değilse uygulama orada yeniden açılınca kapanır."}</p>
       </section>
 
       <section className="set-card">

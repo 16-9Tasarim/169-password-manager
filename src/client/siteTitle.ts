@@ -72,6 +72,29 @@ export function cleanTitle(name: string, url?: string): string | null {
   return decodedOnly;
 }
 
+const TLD_TAIL = /\.(com\.tr|net\.tr|org\.tr|gov\.tr|co\.uk|com|net|org|io|co|app|ai|tv|me|dev|tr)$/i;
+
+/** v1.2.53: a bookmark keeps its page title (it is what was saved) but the site's own name comes first:
+ *  "Kablosuz Kulaklık X200 - Ornek Market" → "Ornek Market · Kablosuz Kulaklık X200", "Video - Example.com" → "Example · Video".
+ *  A title that is only page clutter ("Login | Ornek") becomes the site's name. Null when it is already fine. */
+export function bookmarkTitle(name: string, url?: string): string | null {
+  const original = String(name || "").replace(/\s+/g, " ").trim();
+  const title = decodeEntities(original).replace(/[\s\-–—|•·:»]+$/, "").trim();
+  const brand = hostBrand(url);
+  const nb = norm(brand);
+  if (!nb) return title !== original && title ? title : null;
+  const segs = title.split(SEP).map((s) => s.trim()).filter(Boolean);
+  const isBrand = (s: string) => { const ns = norm(stripGeneric(s)); return Boolean(ns) && (ns === nb || ns === `${nb}com` || (ns.length >= 4 && (nb.includes(ns) || ns.includes(nb)))); };
+  const hitIdx = segs.findIndex(isBrand);
+  const siteName = hitIdx >= 0 ? stripGeneric(segs[hitIdx]).replace(TLD_TAIL, "") : titleCase(brand);
+  const rest = segs.filter((s, i) => i !== hitIdx && !isGeneric(stripGeneric(s))).map(stripGeneric).filter(Boolean);
+  const next = rest.length ? `${siteName} · ${rest.join(" - ")}` : siteName;
+  if (!next || next === original) return null;
+  // already "Site · …" / "Site - …": leave it
+  if (hitIdx === 0 && segs.length > 1 && original.startsWith(segs[0]) && !TLD_TAIL.test(segs[0])) return title !== original ? title : null;
+  return next;
+}
+
 /**
  * v1.2.45: the record's name as shown under the account in the phone's fill list, in one style: the user name and
  * e-mail addresses are taken out ("Google Mail user@example.com" → "Google Mail"), page clutter is

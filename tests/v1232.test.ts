@@ -47,7 +47,7 @@ async function main() {
 
   await check("4. Wiring: save/copy refused, copies deleted, leaving drops the link, staff join the allowlist", () => {
     const st = fs.readFileSync("src/ui/state.tsx", "utf8");
-    assert.ok(/async function saveItem[\s\S]{0,120}await refuseOfficeCopy\(account, draft\)/.test(st), "saveItem guarded");
+    assert.ok(/async function saveItem[\s\S]{0,700}await refuseOfficeCopy\(account, draft\)/.test(st), "saveItem guarded");
     assert.ok(/await refuseOfficeCopy\(dest, item\.data\)/.test(st), "copy/move guarded");
     assert.ok(/bulkDeleteItems\(account\.user\.email, copies\.map/.test(st), "copies permanently deleted");
     assert.ok(/if \(!mayKeepOfficeRecords\(user\.email\)\) void guardPersonalVault/.test(st), "scan after each personal unlock");

@@ -23,9 +23,9 @@ async function main() {
   assert(gen.password.length === 24, "generator length");
   assert(entropyOf(gen.password) > 60, "entropy");
   assert(await masterAllowed("correct horse battery staple"), "master length");
-  assert(await masterAllowed("1234"), "four digit pin accepted");
-  assert(await masterAllowed("  abcd  "), "trimmed four chars accepted");
-  assert(!(await masterAllowed("123")), "short master rejected");
+  assert(await masterAllowed("123456"), "six digit pin accepted");
+  assert(await masterAllowed("  abcdef  "), "trimmed six chars accepted");
+  assert(!(await masterAllowed("12345")), "short master rejected");
   assert(!(await masterAllowed("   ")), "blank master rejected");
 
   const web = emptyEntry("web");

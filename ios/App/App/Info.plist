@@ -26,6 +26,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Kart, kimlik ve belgelerinin fotoğrafını çekip kasana eklemek için. Fotoğraf yalnızca bu cihazda okunur.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Kasanı Face ID ile açmak için.</string>
 	<key>UIApplicationSceneManifest</key>

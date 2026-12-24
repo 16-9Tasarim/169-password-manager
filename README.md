@@ -1,123 +1,14 @@
 # 169 Password Manager
 
-A **zero-knowledge, multi-account password manager**. It runs on the web as a PWA, on Windows and macOS (Electron), in browser extensions (Chromium, Firefox, Safari) and on phones (Capacitor for iOS and Android, with native autofill).
-
-It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its own office and family use, and is published here so others can learn from it, audit it and keep developing it.
-
-> 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
-
-**Current version: 1.2.50** (December 2026).
-
----
-
-## Why this exists
-
-The goal was to replace a classic desktop password manager while keeping the everyday behaviour people are used to:
-
-- The window's **X** button minimises to the system tray.
-- The app starts **silently in the tray** at sign-in.
-- The tray icon is **grey when locked and emerald when unlocked**.
-- One **Windows Hello / Touch ID** unlock opens **every linked account** at once: personal, office and team.
-- **One click** stars an item, or copies its username or password.
-- Copied passwords are cleared from the clipboard after 30 s and are excluded from the Windows clipboard history.
-- It **works offline**, with an encrypted local cache and rotating encrypted offline backups (locked with the master password + the device's Secret Key).
-- It **imports** Sticky Password XML (folders and groups included), browser CSV files, bookmarks and ICS calendars.
-
-## Security model, in short
-
-| Piece | What it does |
-| --- | --- |
-| **Encryption** | **Default (v1):** the master password goes through PBKDF2-SHA256 with 600,000 iterations; the result unwraps the account's RSA private key, which unwraps one AES-256-GCM key per item. **Optional Crypto v2** (`src/client/cryptoV2.ts`, turned on per account under Settings → Security): the master password *and* a 128-bit **Secret Key** that lives only on your devices go into the same KDF; the result wraps a random 256-bit VaultKey. Everything uses AES-256-GCM with a fresh 96-bit IV; only the browser's WebCrypto is used. |
-| **Server** | Stores only ciphertext and wrapped keys; it never sees plain text, the master password or the Secret Key. |
-| **Isolation** | Each personal vault stands alone. An admin cannot decrypt another person's vault. |
-| **Recovery** | Emergency Kit, plus an optional admin-approved recovery using RSA-OAEP / SHA-256 with a *pinned* admin key fingerprint (`src/client/emergencyKit.ts`). |
-| **Brute force** | 5 attempts for the PIN or master password; on desktop the counter is kept in the main process so it cannot be tampered with. |
-| **Extensions ↔ desktop** | Native Messaging, or a local bridge paired with a 6-digit code: AES-256-GCM plus HMAC, with replay and tamper protection. |
-| **Autofill site matching** | Uses the Public Suffix List, so a password saved for `alice.github.io` is never offered on `bob.github.io`. |
-| **Breach check** | Have I Been Pwned with k-anonymity: only the first 5 characters of the SHA-1 hash leave the device. |
-| **OCR (fill from a screenshot)** | Runs fully on the device (tesseract.js, LSTM). The engine and language files are served locally, never from a CDN. |
-
-### Known trade-offs (read before you fork)
-
-These are deliberate choices for an easy daily workflow. Decide for your own deployment:
-
-- **E-mail reset of the master password (v1 accounts).** To allow "I forgot my master password" by e-mail, a recovery copy of the private key and the key that opens it are stored in the user's own Firestore document (`users/{email}/private/recovery`). Whoever controls the user's e-mail / Google account (or the Firebase project) can therefore open a v1 vault without the master password. Accounts upgraded to Crypto v2 remove this copy. If you do not want this, turn the e-mail reset off and rely on the Emergency Kit.
-- **Remembered devices.** By default a vault stays open until the device restarts, and a device that was unlocked once can reopen with Windows Hello / Touch ID / PIN. Shorten the auto-lock in Settings for shared machines.
-- **Short master passwords** (4+ characters) are allowed so a PIN can be used; the KDF cost is the only protection against guessing for such passwords.
-- **Windows updates** are checked against a SHA-256 published with the release, not an Authenticode signature; sign your installer if you distribute it widely.
-
-Publishing this code does not weaken anyone's vault. The security comes from the user's own keys, not from secret code. The Firebase web config in a client is public by design; access is enforced by `firestore.rules`.
-
-Found a vulnerability? See [SECURITY.md](SECURITY.md).
-
-## Recent changes
-
-- **1.2.50:** when you are signed in but there is no internet, the vault opens from this device's encrypted backup. The backup is never used when the server refuses the sign-in.
-- **1.2.49:** security release. Offline backups are locked with the master password and the Secret Key, CSV export asks the owner to confirm, the Secret Key is never stored as plain text on desktop, and 2FA backup codes use a secure random source.
-- **1.2.47:** first open-source release.
-
-## Repository map
-
-```
-app/            Next.js 15 App Router pages (static export for Firebase Hosting)
-src/client/     crypto, import/export, autofill matching, OCR parsing, settings, helpers
-src/lib/        Firebase Auth + Firestore layer (firebaseVault.ts), project config (vaultFirebase.ts)
-src/ui/         React 19 UI (App.tsx is the main shell)
-src/ekip/       optional bridge to a separate team app ("Ekip Merkezi"); safe to remove
-src/native/     desktop / phone bridges
-desktop/        Electron main process: tray, Windows Hello + DPAPI, embedded UI server, updater, native host
-extensions/     browser extensions; chromium/ is the source, `npm run extensions:sync` copies it to firefox/ and safari/
-android/ ios/   Capacitor shells + Android AutofillService / iOS Credential Provider
-firestore.rules all server-side access rules (default deny)
-scripts/        build, release metadata, e2e (headless Chrome via CDP), rules-emulator tests
-tests/          unit tests (tsx)
-```
-
-The architecture, data model and release flow are described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Getting started
-
-Requirements: Node.js 20+ (developed on Node 24–26) and npm 10+. The e2e scripts need Chrome or Edge. Python 3 is used for packing zips.
+Zero-knowledge, multi-account password manager. Several email vaults can stay signed in on one screen. The master password never leaves the device.
 
 ```bash
 npm install
-npm run dev              # http://127.0.0.1:3000 (local server mode)
-npx tsc --noEmit         # type check
-npm test                 # unit tests + security check
-npm run build:firebase   # static export to out/ (also syncs and packs extensions)
-node scripts/e2e-v125.mjs  # headless UI tests against out/ (needs build:firebase first)
+npm run dev
 ```
 
-To run your own instance, follow **[docs/SETUP.md](docs/SETUP.md)**. It covers the Firebase project, config values, the allowlist and owners, rules, hosting, the desktop installer, the extensions and the phone apps. Every value tied to the original deployment has been replaced with a placeholder such as `your-firebase-project`, `owner@example.com` or `YOUR_FIREBASE_WEB_API_KEY`.
+Open http://127.0.0.1:3000 and sign in with an invited (allow-listed) account. There is no demo mode in the app.
 
-## Platforms
+This is a private office install. Public self-signup is off. Allowed emails are managed by admins. Each person creates their own master password; vaults stay zero-knowledge. See `EKIP_MERKEZI_INTEGRATION.md` for the live Ekip Merkezi bridge.
 
-| Platform | How it is built |
-| --- | --- |
-| Web / PWA | `npm run build:firebase` → Firebase Hosting |
-| Windows | `npm run desktop:build:win-exe` (NSIS + portable, x64/arm64); Microsoft Store: `desktop:build:win-store` |
-| macOS (Apple Silicon) | `npm run desktop:build:mac-dmg` with signing and notarisation; Swift helpers in `desktop/mac/` |
-| Chromium / Firefox / Safari | `extensions/`; `scripts/pack-extensions.mjs`; `scripts/build-safari.mjs` |
-| iOS / Android | `npm run build:mobile`, then `npm run cap:ios` / `cap:android` |
-
-## Contributing
-
-Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). In short: every change must keep `npx tsc --noEmit`, `npm test` and the e2e scripts green. UI work has to look right in both dark and light themes and on phones.
-
-## Credits and licence
-
-Created by **Onaltıyadokuz Stüdyo (16:9 Studio)**. If you build on this project, please keep the [NOTICE](NOTICE) file and credit the original project.
-
-Licensed under the **Apache License 2.0**; see [LICENSE](LICENSE). Third-party data and libraries keep their own licences; see [NOTICE](NOTICE). For example, the Public Suffix List is MPL-2.0 and tesseract.js is Apache-2.0.
-
----
-
-## Türkçe özet
-
-**169 Password Manager**, Onaltıyadokuz Stüdyo'nun kendi ofisi ve ailesi için geliştirdiği **sıfır bilgili** (zero-knowledge) bir şifre yöneticisidir. Web'de, Windows ve Mac'te, tarayıcı eklentilerinde ve telefonda çalışır.
-
-- **Şifreler yalnızca sizin cihazınızda açılır.** Ana şifre ve Gizli Anahtar cihazdan çıkmaz. Sunucu yalnızca şifreli veriyi saklar.
-- **Kodun açık olması güvenliği azaltmaz.** Güvenlik gizli koddan değil, kullanıcının kendi anahtarlarından gelir.
-- Gerçek e-posta adresleri, proje kimlikleri ve mağaza bilgileri bu depodan çıkarılmış, yerlerine örnek değerler konmuştur.
-- Kendi kurulumunuz için [docs/SETUP.md](docs/SETUP.md) dosyasını izleyin.
-- Lisans: **Apache 2.0**. Bu proje üzerine geliştirme yaparsanız NOTICE dosyasını korumanız ve Onaltıyadokuz Stüdyo'yu kaynak olarak belirtmeniz gerekir.
+See `STORE_RELEASE.md` for iOS, Google Play, Microsoft Store, Windows `.exe`, Mac App Store, macOS `.dmg`, Linux / NVIDIA DGX Spark, and browser extensions.

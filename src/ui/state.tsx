@@ -26,7 +26,7 @@ import { dispatchDueNotifications } from "@/client/notifications";
 import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
 import { planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
 import { dropPhoneCaught, phoneCaughtLogins, syncPhoneAutofill } from "@/native/phoneAutofill";
-import { hasPhoneBio, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
+import { hasPhoneBio, markBioAutoAsked, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
 import { biometricAvailable, confirmPlatformBiometric, enrollBiometric, verifyBiometric } from "@/native/bridge";
 import { sampleVault } from "@/client/seed";
 import { DEFAULT_SETTINGS, EMPTY_SECRETS, loadSettings, saveSettings, type DeviceSettings, type VaultSecrets } from "@/client/settings";
@@ -105,6 +105,7 @@ function clearTrusted2faDevice(email: string) {
 import { ekipAccountId } from "@/ekip/config";
 import { isAllowlistAdmin } from "@/lib/vaultFirebase";
 import { EKIP_CLOUD_BLOB, openEkipKey, sealEkipKey } from "@/client/ekipCloudKey";
+import { describeDevice, deviceId } from "@/client/devices";
 import { NAV_BLOB, exportNavState, importNavState } from "@/client/navOrder";
 import { setPendingInvite } from "@/client/inviteCode";
 import { ekipEmployeeHasVault, isOfficeCopy, mayKeepOfficeRecords, officeFingerprints, planOfficeCleanup, readOfficeFp, rememberOfficeFp } from "@/client/officeGuard";
@@ -129,6 +130,8 @@ export type Account = {
 
 type Toast = { text: string; until?: number; tone?: "ok" | "error" } | null;
 
+/** fromLink: opened from the e-mail page; verified: the e-mail is already proven. */
+export type ResetOffer = { email: string; oobCode: string; fromLink?: boolean; verified?: boolean };
 type Ctx = {
   ready: boolean;
   settings: DeviceSettings;
@@ -165,7 +168,7 @@ type Ctx = {
   clearOnboarding: () => void;
   register: (email: string, password: string, label?: string, color?: string) => Promise<string>;
   recover: (email: string, code: string, nextPassword: string) => Promise<void>;
-  resetOffer: { email: string; oobCode: string } | null;
+  resetOffer: ResetOffer | null;
   /** v1.2.31: this account's Ekip Merkezi key is in the cloud but this device has no Ekip sign-in yet (one Google step). */
   ekipCloudOffer: string | null;
   connectEkipFromCloud: () => Promise<void>;
@@ -192,10 +195,12 @@ type Ctx = {
   quickCheckMaster: (accountId: string, password: string) => Promise<boolean>;
   unlockPin: (email: string, pin: string) => Promise<void>;
   unlockDevice: (email: string) => Promise<void>;
-  unlockBiometric: (email: string) => Promise<void>;
-  enableBiometric: (email: string) => Promise<void>;
+  unlockBiometric: (email: string, auto?: boolean) => Promise<void>;
+  enableBiometric: (email: string, auto?: boolean) => Promise<void>;
   disableBiometric: (email: string) => Promise<void>;
   confirmTotp: (email: string, code: string) => Promise<void>;
+  turnOffTwoFactor: (email: string, password: string) => Promise<void>;
+  setEmailReset: (email: string, enabled: boolean) => Promise<void>;
   lock: (email: string) => void;
   lockAll: () => void;
   logout: (email: string) => Promise<void>;
@@ -223,7 +228,7 @@ type Ctx = {
   purgeTrash: (accountId: string, ids?: string[], onProgress?: (done: number, total: number) => void) => Promise<number>;
   confirmOwner: (email: string, password?: string) => Promise<void>;
   bulkSetFields: (accountId: string, changes: { id: string; fields: Record<string, string> }[], onProgress?: (done: number, total: number) => void) => Promise<number>;
-  bulkAssignCategories: (accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void) => Promise<number>;
+  bulkAssignCategories: (accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void, by?: "auto" | "user") => Promise<number>;
   deleteCategory: (accountId: string, categoryId: string) => Promise<void>;
   isPro: () => boolean;
   requirePro: (feature: string) => boolean;
@@ -592,7 +597,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     const folders = foldersBlob.blob ? await decryptJson<Folder[]>(vaultKey, foldersBlob.blob).catch(() => []) : [];
     const remoteCats = catsBlob.blob ? await decryptJson<Category[]>(vaultKey, catsBlob.blob).catch(() => []) : [];
-    const cats = remoteCats.length ? remoteCats : loadCachedCategories(user.email);
+    // v1.2.53: a category list written from a device that did not know all categories dropped names that records still use
+    // (records fell into «Kategorisiz»). Categories still referenced by a record and remembered on this device come back.
+    const cached = loadCachedCategories(user.email);
+    const usedCats = new Set(items.filter((it) => !it.deletedAt && it.data.categoryId).map((it) => it.data.categoryId as string));
+    const healed = remoteCats.length ? cached.filter((c) => usedCats.has(c.id) && !remoteCats.some((r) => r.id === c.id)) : [];
+    const cats = remoteCats.length ? [...remoteCats, ...healed] : cached;
     if (cats.length) saveCachedCategories(user.email, cats);
     const next: Account = {
       accountId: user.email,
@@ -615,13 +625,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     accountsRef.current = unlockedList;
     setAccounts((prev) => [...prev.filter((account) => account.accountId !== user.email), next]);
     if (!opts.background) setActive(user.email);
+    if (healed.length) void persistBlob(next, "cats", cats).catch(() => undefined);
     await idbSet("meta", user.email, { label: user.displayLabel, color: user.avatarColor, count: next.itemCount });
     rememberAccount({ accountId: user.email, email: user.email, label: user.displayLabel || user.email, color: user.avatarColor || "emerald", source: "local", count: next.itemCount });
     await api("session/lock", { token, body: { locked: false } }).catch(() => undefined);
     await saveDeviceWrap(user.email, vaultRaw, token).catch(() => undefined);
     markTrusted2faDevice(user.email);
     if (!opts.background) void unlockSiblings(user.email);
-    if (user.secretKeyVersion !== 2) void ensureEmailRecovery(user.email, privateKey);
+    if (user.secretKeyVersion !== 2 && !secrets.emailResetOff) void ensureEmailRecovery(user.email, privateKey);
     void syncEkipCloudKey(user, token, privateKey).catch(() => undefined);
     if (!mayKeepOfficeRecords(user.email)) void guardPersonalVault(user.email).catch(() => undefined);
   }
@@ -1396,7 +1407,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setBusy(t("auth.resetSending"));
     try {
       const { sendVaultPasswordReset } = await import("@/lib/firebaseVault");
-      await sendVaultPasswordReset(normalized);
+      await sendVaultPasswordReset(normalized, settings.lang === "en" ? "en" : "tr");
       pushToast({ text: t("auth.resetSent") });
     } catch (error) {
       pushToast({ text: errorText(settings.lang, error instanceof ApiError ? error.code : "reset_send_failed"), tone: "error" });
@@ -1428,7 +1439,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try {
       const { openVaultResetWithLinkPassword } = await import("@/lib/firebaseVault");
       const verified = await openVaultResetWithLinkPassword(email, linkPassword);
-      setResetOffer({ email: verified, oobCode: "" });
+      setResetOffer({ email: verified, oobCode: "", verified: true });
       pushToast({ text: t("auth.resetVerified") });
       return verified;
     } catch (error) {
@@ -1446,7 +1457,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setBusy(window.desktopBridge?.startGoogleSignIn ? t("auth.googleWait") : t("auth.googleWorking"));
     try {
       const verified = await googleSessionForReset(email);
-      setResetOffer({ email: verified, oobCode: resetOffer?.oobCode || "" });
+      setResetOffer({ email: verified, oobCode: resetOffer?.oobCode || "", verified: true });
       return verified;
     } catch (error) {
       const raw = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "google_failed";
@@ -1480,6 +1491,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const encPriv = await wrapPrivate(privateKey, next.vault);
       const session = await applyEmailMasterReset(normalized, next.auth, encPriv);
       await ensureEmailRecovery(normalized, privateKey, true);
+      // v1.2.52: the account's other devices show a warning (DeviceWatch).
+      await api("events", { method: "POST", token: session.token, body: { type: "master_reset", detail: "", device: describeDevice().name, deviceId: deviceId() } }).catch(() => undefined);
+      // The biometric copy was made with the old master password; on the phone it is set up again right after this.
+      await clearBioWrap(normalized);
+      await phoneBioRemove(normalized);
       await decryptAccount(session.user, session.token, next.vault, privateKey, true);
       setResetOffer(null);
       setOnboarding(null);
@@ -1991,13 +2007,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // email/password credential, so auth/login can never succeed for them).
       const sessionEmail = (account?.user.email || email).trim().toLowerCase();
       // v1.2.50: shared by every unlock path that cannot reach the server (with or without a saved session).
+      let needsCode = false;
       const openFromOfflineBackup = async (): Promise<boolean> => {
         const localBackup = await readOfflineBackup(sessionEmail).catch(() => null);
         const localSecretKey = await readLocalSecretKey(sessionEmail).catch(() => null);
         if (localBackup && localSecretKey) {
           try {
             // v1.2.48: new backups open with the master password (+ this device's Secret Key)
-            const opened = await openOfflineBackupForUnlock<{ items?: { id: string; data: EntryData }[] }>(localBackup, password, localSecretKey);
+            const opened = await openOfflineBackupForUnlock<{ twoFactor?: boolean; items?: { id: string; data: EntryData }[] }>(localBackup, password, localSecretKey);
+            // v1.2.52: going offline must not skip the 6-digit code on a device that never passed it.
+            if (opened.payload?.twoFactor && !isTrusted2faDevice(sessionEmail)) { needsCode = true; return false; }
             const offlineAesKey = await importAes256Key(opened.vaultKeyRaw32);
             const offlineItems: OpenItem[] = (opened.payload?.items || []).map((row) => ({
               aesKey: offlineAesKey,
@@ -2043,6 +2062,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         // v1.2.50: a saved session but no internet: open this device's encrypted backup instead of failing.
         if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine)) {
           if (await openFromOfflineBackup()) return;
+          if (needsCode) throw new ApiError(401, "offline_2fa");
           throw error;
         }
         if (!isSessionMissingCode(code) && code !== "not_found") throw error;
@@ -2057,6 +2077,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           // v1.2.50: the profile came from the local cache but the server is out of reach
           const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
           if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine) && (await openFromOfflineBackup())) return;
+          if (needsCode) throw new ApiError(401, "offline_2fa");
           throw error;
         }
         if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
@@ -2079,9 +2100,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           throw new ApiError(500, "unlock_state_failed");
         }
       } catch (error) {
-        const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
-        // 100% Offline Unlock fallback: this device's encrypted backup, opened with the master password + Secret Key
-        if (await openFromOfflineBackup()) return;
+        const code = vaultErrorCode(error);
+        // 100% Offline Unlock fallback: this device's encrypted backup, opened with the master password + Secret Key.
+        // v1.2.52: only when the server cannot be reached. A refusal (closed account, changed password) stays a refusal.
+        if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine) && (await openFromOfflineBackup())) return;
+        if (needsCode) throw new ApiError(401, "offline_2fa");
         if (isProviderMismatchCode(code)) throw new ApiError(401, "google_session_expired");
         throw error;
       }
@@ -2144,7 +2167,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function enableBiometric(email: string) {
+  async function enableBiometric(email: string, auto = false) {
     const account = findAccount(email);
     if (!account?.vaultRaw || !account.token) throw new Error("locked");
     const bridge = window.desktopBridge;
@@ -2177,9 +2200,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
     } catch (error) {
       const code = bioErrorCode(error);
-      pushToast({ text: errorText(settings.lang, code), tone: "error" });
+      if (auto && code === "biometric_cancelled") {
+        markBioAutoAsked(email);
+        pushToast({ text: t("bio.autoLater") });
+      } else if (!auto) pushToast({ text: errorText(settings.lang, code), tone: "error" });
       throw new Error(code);
     }
+    markBioAutoAsked(email);
     setSettings({ ...settings, biometricUnlock: true });
     pushToast({ text: settings.lang === "en" ? "Windows Hello / biometric unlock enabled." : "Windows Hello / biyometrik açılış etkinleştirildi." });
   }
@@ -2187,6 +2214,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   async function disableBiometric(email: string) {
     await clearBioWrap(email);
     await phoneBioRemove(email);
+    markBioAutoAsked(email); // turned off on purpose: do not turn it on again by itself
     await window.desktopBridge?.bioClear?.(email).catch(() => undefined);
     setSettings({ ...settings, biometricUnlock: false });
     pushToast({ text: settings.lang === "en" ? "Windows Hello / biometric unlock disabled." : "Windows Hello / biyometrik açılış devre dışı bırakıldı." });
@@ -2214,7 +2242,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     await verifyBiometric(row.credentialId);
   }
 
-  async function unlockBiometric(email: string) {
+  async function unlockBiometric(email: string, auto = false) {
     try {
       const bridge = window.desktopBridge;
       if (!(await hasBioWrap(email))) throw new Error("biometric_unenrolled");
@@ -2246,7 +2274,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
       if (!opened) throw new Error("biometric_failed");
       const me = await api<{ user: PublicUser }>("me", { token: opened.token });
-      const privateKey = await unwrapPrivate(me.user.encPriv, opened.vaultRaw);
+      const privateKey = await unwrapPrivate(me.user.encPriv, opened.vaultRaw).catch(async () => {
+        // v1.2.53: the master password was changed or reset since: the kept key is of no use any more.
+        await clearBioWrap(email);
+        await phoneBioRemove(email);
+        throw new Error("biometric_stale");
+      });
       // v1.2.2: Windows Hello / platform biometric already proves user presence on this device — skip the 6-digit 2FA challenge.
       await decryptAccount(me.user, opened.token, opened.vaultRaw, privateKey, true);
       markTrusted2faDevice(me.user.email || email);
@@ -2256,9 +2289,40 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
     } catch (error) {
       const code = bioErrorCode(error);
-      pushToast({ text: errorText(settings.lang, code), tone: "error" });
+      if (!(auto && code === "biometric_cancelled")) pushToast({ text: errorText(settings.lang, code), tone: "error" });
       throw new Error(code);
     }
+  }
+
+  async function saveSecrets(account: Account, change: Partial<VaultSecrets>) {
+    if (!account.vaultRaw || !account.token || account.locked) throw new Error("vault_locked");
+    // Read the stored copy again: another device may have changed it since this vault was opened.
+    const key = await aesFromRaw(account.vaultRaw);
+    const stored = await api<{ blob: { iv: string; ct: string } | null }>("blobs/settings", { token: account.token });
+    const current = stored.blob ? await decryptJson<VaultSecrets>(key, stored.blob) : account.secrets;
+    const secrets = { ...current, ...change };
+    await api("blobs/settings", { method: "PUT", token: account.token, body: await encryptJson(key, secrets) });
+    patch(account.accountId, (row) => ({ ...row, secrets }));
+  }
+
+  // v1.2.51: a vault whose two-step sign-in was turned on in an early version had no way to turn it off again.
+  async function turnOffTwoFactor(email: string, password: string) {
+    const account = findAccount(email);
+    if (!account || account.source !== "local") throw new Error("account_missing");
+    await confirmOwner(account.user.email, password);
+    await saveSecrets(account, { totpEnabled: false, totpSecret: "", backupHashes: [] });
+  }
+
+  async function setEmailReset(email: string, enabled: boolean) {
+    const account = findAccount(email);
+    if (!account || account.source !== "local" || !account.privateKey) throw new Error("account_missing");
+    const { getCurrentFirebaseUid, readEmailRecovery, setEmailRecoveryPreferenceV2 } = await import("@/lib/firebaseVault");
+    const uid = await getCurrentFirebaseUid(account.user.email);
+    if (!uid) throw new Error("session");
+    // The choice is saved first: if the next step fails, no unlock can bring a switched-off copy back.
+    await saveSecrets(account, { emailResetOff: !enabled });
+    await setEmailRecoveryPreferenceV2(uid, account.user.email, enabled, account.privateKey);
+    if (Boolean(await readEmailRecovery(account.user.email)) !== enabled) throw new Error("not_saved");
   }
 
   async function confirmTotp(email: string, code: string) {
@@ -2321,7 +2385,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     await api(`blobs/${kind}`, { method: "PUT", token: account.token, body: box });
   }
 
-  async function saveCategories(accountId: string, cats: Category[]) {
+  async function saveCategories(accountId: string, cats: Category[], dropIds: string[] = []) {
     const account = findAccount(accountId);
     if (!account) return;
     if (account.source === "ekip") {
@@ -2344,14 +2408,20 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       await refresh(account.accountId);
       return;
     }
-    saveCachedCategories(accountId, cats);
-    patch(accountId, (row) => ({ ...row, cats }));
-    await persistBlob({ ...account, cats }, "cats", cats).catch(() => undefined);
+    // v1.2.53: never drop a category that a record still uses, unless it is being deleted on purpose (dropIds).
+    // Known categories come from this account and this device's cache, so a device with a short list cannot erase names.
+    const known = [...account.cats, ...loadCachedCategories(accountId).filter((c) => !account.cats.some((a) => a.id === c.id))];
+    const used = new Set(account.items.filter((it) => !it.deletedAt && it.data.categoryId).map((it) => it.data.categoryId as string));
+    const kept = known.filter((c) => used.has(c.id) && !dropIds.includes(c.id) && !cats.some((x) => x.id === c.id));
+    const finalCats = [...cats, ...kept];
+    saveCachedCategories(accountId, finalCats);
+    patch(accountId, (row) => ({ ...row, cats: finalCats }));
+    await persistBlob({ ...account, cats: finalCats }, "cats", finalCats).catch(() => undefined);
   }
 
   // v1.2.11: give many records categories in one pass (auto-categorize / multi-select).
   // All missing categories are created in ONE saveCategories call (no stale-list overwrite), one refresh at the end.
-  async function bulkAssignCategories(accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void) {
+  async function bulkAssignCategories(accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void, by: "auto" | "user" = "user") {
     const account = findAccount(accountId);
     if (!account || account.locked) return 0;
     const clean = plan.map((p) => ({ name: p.name.replace(/\s+/g, " ").trim().slice(0, 60), ids: p.ids })).filter((p) => p.name && p.ids.length);
@@ -2376,7 +2446,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const targets = account.items.filter((item) => want.has(item.id) && !item.deletedAt);
     if (account.source === "demo") {
       patch(accountId, (row) => {
-        const items = row.items.map((item) => (want.has(item.id) ? { ...item, data: { ...item.data, categoryId: want.get(item.id)! } } : item));
+        const items = row.items.map((item) => (want.has(item.id) ? { ...item, data: { ...item.data, categoryId: want.get(item.id)!, fields: { ...item.data.fields, catBy: by } } } : item));
         return { ...row, items, sealedItems: items };
       });
       onProgress?.(targets.length, targets.length);
@@ -2387,7 +2457,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     let done = 0;
     for (const item of targets) {
       try {
-        const data = normalizeEntry({ ...item.data, categoryId: want.get(item.id)!, modifiedAt: new Date().toISOString() });
+        // v1.2.53: «catBy» remembers who chose it; the automatic tools never change a category the owner picked.
+        const data = normalizeEntry({ ...item.data, categoryId: want.get(item.id)!, fields: { ...item.data.fields, catBy: by }, modifiedAt: new Date().toISOString() });
         const sealed = await sealItem(data, me, item.aesKey);
         await api(`vault/items/${item.id}`, { method: "PATCH", token: account.token, body: { iv: sealed.iv, ct: sealed.ct, wraps: { ...item.wraps, ...sealed.wraps }, baseRevision: item.revision } });
       } catch {
@@ -2480,16 +2551,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }
 
   async function bulkSetCategory(accountId: string, itemIds: string[], categoryName: string, onProgress?: (done: number, total: number) => void) {
-    return bulkAssignCategories(accountId, [{ name: categoryName, ids: itemIds }], onProgress);
+    return bulkAssignCategories(accountId, [{ name: categoryName, ids: itemIds }], onProgress, "user");
   }
   async function deleteCategory(accountId: string, categoryId: string) {
     const account = findAccount(accountId);
     if (!account) return;
     const nextCats = account.cats.filter((c) => c.id !== categoryId);
-    await saveCategories(accountId, nextCats);
+    await saveCategories(accountId, nextCats, [categoryId]);
     const affected = account.items.filter((item) => !item.deletedAt && item.data.categoryId === categoryId);
     for (const item of affected) {
-      await saveItem(accountId, { ...item.data, categoryId: null }, item).catch(() => undefined);
+      await saveItem(accountId, { ...item.data, categoryId: null, fields: { ...item.data.fields, catBy: "freed" } }, item).catch(() => undefined);
     }
   }
 
@@ -2503,8 +2574,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     throw new Error("office_record_personal");
   }
 
-  async function saveItem(id: string, draft: EntryData, existing?: OpenItem | null) {
+  async function saveItem(id: string, draftIn: EntryData, existing?: OpenItem | null) {
     const account = findAccount(id);
+    // v1.2.53: a category chosen by hand (editor, row menu) stays: the automatic tools skip it from now on.
+    // A deleted category empties its records without making that an owner choice («catBy: "freed"»).
+    const freed = draftIn.fields?.catBy === "freed";
+    const draft: EntryData = freed
+      ? { ...draftIn, fields: { ...draftIn.fields, catBy: "" } }
+      : (existing ? (draftIn.categoryId || null) !== (existing.data.categoryId || null) : Boolean(draftIn.categoryId))
+        ? { ...draftIn, fields: { ...draftIn.fields, catBy: "user" } }
+        : draftIn;
     await refuseOfficeCopy(account, draft);
     if (account?.source === "ekip") {
       // v1.2.5: Ekip Merkezi records have no favorite field server-side; keep stars locally on this device.
@@ -2829,7 +2908,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const oobCode = params.get("oobCode") || "";
         const email = (params.get("email") || "").trim().toLowerCase();
         if (params.get("emailReset") === "1" || params.get("mode") === "resetPassword" || oobCode) {
-          setResetOffer({ email, oobCode });
+          // v1.2.52: back from the e-mail page → go on with the temporary password, do not offer to send another link.
+          setResetOffer({ email, oobCode, fromLink: !oobCode });
+          window.history.replaceState(null, "", window.location.pathname);
         }
         if (
           params.get("demo") === "1" &&
@@ -2993,7 +3074,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       recovery, clearRecovery: () => setRecovery(""), registerOffer, clearRegisterOffer: () => setRegisterOffer(null), onboarding, createVault, unlockGoogle, clearOnboarding: () => setOnboarding(null), paywall, setPaywall, editor, setEditor, expiryEditor, setExpiryEditor, login, loginGoogle, cancelGoogle, register, recover,
       resetOffer, openReset, clearReset: () => setResetOffer(null), deleteAccount, sendResetLink, verifyResetGoogle, verifyResetLink, finishEmailReset, ekipCloudOffer, connectEkipFromCloud, dismissEkipCloudOffer,
       connectEkip, unlockEkip, ekipNeedsSetup, setupEkip, ekipAddOfficeAll, pendingEkip, cancelPendingEkip, unlockRememberedEkip, importEntries, duplicateCount, removeDuplicates, clearVaultItems, vaultJob,
-      unlockPassword, quickCheckMaster, unlockPin: unlockPinFn, unlockDevice: unlockDeviceFn, unlockBiometric, enableBiometric, disableBiometric, confirmTotp, lock, lockAll, logout, refresh,
+      unlockPassword, quickCheckMaster, unlockPin: unlockPinFn, unlockDevice: unlockDeviceFn, unlockBiometric, enableBiometric, disableBiometric, confirmTotp, turnOffTwoFactor, setEmailReset, lock, lockAll, logout, refresh,
       saveItem, bulkSetCategory, bulkAssignCategories, bulkRename, bulkSetFields, purgeTrash, confirmOwner, trashItem, restoreItem, copyMove, shareItem, revokeShare, copySecret, saveCategories, navVersion, pushNavOrder, signupEmail, finishEmailSignup, resendSignupEmail, cancelSignup, deleteCategory, isPro, requirePro, teams, reloadTeams,
       genHistory, pushHistory: (password) => setGenHistory((prev) => [password, ...prev].slice(0, 30)), setPin,
     }),

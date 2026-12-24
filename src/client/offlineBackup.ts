@@ -159,6 +159,8 @@ export async function unlockOfflineBackupWithMaster<T>(params: {
  */
 export async function openOfflineBackupForUnlock<T>(backup: SelfContainedOfflineBackup, password: string, secretKey: string) {
   if (backup.masterKdfSalt) return unlockOfflineBackupWithMaster<T>({ backup, masterPassword: password, secretKey });
+  // v1.2.52: backups before 1.2.48 were locked with this fixed word, which anyone can read in the source.
+  if (password === "local-snapshot") throw new Error("backup_needs_pin");
   return unlockSelfContainedOfflineBackup<T>({ backup, pin: password, secretKey });
 }
 

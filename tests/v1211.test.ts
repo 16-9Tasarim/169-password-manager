@@ -58,10 +58,10 @@ check("UI: auto-categorize preview, multi-select bar, editor suggestion, sub-cat
 
 check("Bulk + Ekip: one refresh per bulk, Ekip categories written in one vaultCats update, renames synced to Ekip", () => {
   const st = read("src/ui/state.tsx");
-  assert.ok(st.includes("async function bulkSetCategory(") && st.includes("addEkipCatToMany(account.user.email"));
+  assert.ok(st.includes("async function bulkSetCategory(") && st.includes("addEkipCatsToMany(account.user.email"));
   assert.ok(st.includes("await syncEkipCats(account.user.email, { renames, adds, deletes })"));
   const br = read("src/ekip/bridge.ts");
-  assert.ok(br.includes("export async function addEkipCatToMany") && br.includes("export async function syncEkipCats"));
+  assert.ok(br.includes("export async function addEkipCatsToMany") && br.includes("export async function syncEkipCats"));
   const css = read("app/globals.css");
   const block = css.slice(css.indexOf("v1.2.11 — sub-categories"), css.indexOf("v1.2.9 — empty-state button"));
   assert.ok(block.length > 100 && !/(#8b5cf6|#7c3aed|#a855f7|#6366f1|violet|purple|indigo)/i.test(block));

@@ -24,6 +24,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   addDoc,
   getDoc,
   getDocs,
@@ -1814,4 +1815,62 @@ export async function bulkUpsertItems(
   }
   await audit(session, "item_create", "vault");
   return { ids };
+}
+
+export type BulkPatchInput = { id: string; iv: string; ct: string; wraps: Record<string, string>; baseRevision: number };
+const PATCH_CHUNK = 200;
+const PATCH_BYTES = 4_000_000; // a Firestore commit may hold 10 MB; notes can carry pictures
+
+/** Splits by count and by size, order kept. */
+export function patchChunks<T extends { ct: string }>(rows: readonly T[], maxRows = PATCH_CHUNK, maxBytes = PATCH_BYTES): T[][] {
+  const out: T[][] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    const size = row.ct.length + 2000;
+    if (!out.length || out[out.length - 1].length >= maxRows || bytes + size > maxBytes) { out.push([]); bytes = 0; }
+    out[out.length - 1].push(row);
+    bytes += size;
+  }
+  return out;
+}
+
+/**
+ * v1.2.58: new contents for many PERSONAL records at once (auto-categorize, renames). One at a time took several server
+ * round trips per record (736 records: more than 10 minutes on a phone). Each group is read again right before it is
+ * written: a record that changed or disappeared meanwhile is skipped, exactly like the single save.
+ */
+export async function bulkPatchItems(email: string, rows: readonly BulkPatchInput[], onProgress?: (done: number, total: number) => void): Promise<number> {
+  if (!rows.length) return 0;
+  const session = await vaultApp(email);
+  await readUser(session);
+  const items = collection(session.db, "users", session.email, "items");
+  let seen = 0;
+  let saved = 0;
+  for (const chunk of patchChunks(rows)) {
+    const current = new Map<string, RemoteItem>();
+    const snaps = await withTimeout(Promise.all(chunkArray(chunk, 30).map((part) => getDocs(query(items, where(documentId(), "in", part.map((row) => row.id)))))), 30000, "unavailable");
+    for (const snap of snaps) for (const row of snap.docs) current.set(row.id, itemFrom(row.id, row.data() as Record<string, unknown>));
+    const writes = chunk.flatMap((row) => {
+      const previous = current.get(row.id);
+      return previous && previous.revision === row.baseRevision ? [{ id: row.id, payload: itemPayload(session.email, { iv: row.iv, ct: row.ct, wraps: row.wraps }, previous) }] : [];
+    });
+    if (writes.length) {
+      const batch = writeBatch(session.db);
+      for (const row of writes) batch.set(doc(items, row.id), row.payload);
+      try {
+        await withTimeout(batch.commit(), 30000, "unavailable");
+        saved += writes.length;
+      } catch (error) {
+        // One refused record must not hold back the others; no connection stops here (the rest stays as it was).
+        if (!["permission-denied", "invalid-argument"].includes(String((error as { code?: string })?.code || ""))) throw error;
+        for (const part of chunkArray(writes, 10)) {
+          const done = await Promise.all(part.map((row) => setDoc(doc(items, row.id), row.payload).then(() => 1, () => 0)));
+          saved += done.reduce((a: number, b) => a + b, 0);
+        }
+      }
+    }
+    seen += chunk.length;
+    onProgress?.(seen, rows.length);
+  }
+  return saved;
 }

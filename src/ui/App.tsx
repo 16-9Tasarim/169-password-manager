@@ -646,6 +646,12 @@ function Shell() {
   const v = useVault();
   const [authOpen, setAuthOpen] = useState(false);
   const [unlockFor, setUnlockFor] = useState<string | null>(null);
+  // v1.2.58: an office password was caught while its vault is locked — same window as tapping the locked card.
+  useEffect(() => {
+    const ask = (e: Event) => setUnlockFor((now) => now || String((e as CustomEvent).detail || "") || null);
+    window.addEventListener("pm169:unlock", ask);
+    return () => window.removeEventListener("pm169:unlock", ask);
+  }, []);
   const [accountMenu, setAccountMenu] = useState<string | null>(null);
   const [renameMenu, setRenameMenu] = useState(false);
   const [totpDismissed, setTotpDismissed] = useState<string | null>(null);

@@ -64,6 +64,37 @@ try {
   await run("a new user name is offered as a new record", "/newuser", [ada], { user: "baska", pass: "x1" });
   await run("failed sign-in is not offered", "/failed", [ada], null);
   await run("sign-in button without a form", "/spa", [ada], { user: "ada", pass: "yeni" });
+  // v1.2.58: only a vault the user really chose is sent. An untouched list must stay empty, or an office password caught
+  // while the office vault is locked would be filed as «the user wants it in the personal vault».
+  for (const [name, choose, want] of [["vault list left alone: no vault is forced", "", ""], ["vault chosen by hand: that vault is sent", "ekip:ofis", "ekip:ofis"]]) {
+    await setup([]);
+    await worker.evaluate(() => {
+      const old = globalThis.fetchBridge;
+      globalThis.fetchBridge = async (action, options) => {
+        const res = await old(action, options);
+        return String(action).includes("entries-for-origin") ? { ...res, vaults: [{ id: "ben", label: "Kişisel", kind: "personal", locked: false }, { id: "ekip:ofis", label: "Ekip Merkezi", kind: "ekip", locked: true }], suggest: "ben" } : res;
+      };
+    });
+    const page = await browser.newPage();
+    await page.goto(origin + "/newuser");
+    await new Promise((done) => setTimeout(done, 500));
+    await page.click("#go");
+    await new Promise((done) => setTimeout(done, 2600));
+    const shown = await page.evaluate((pick) => {
+      const root = document.querySelector('[data-pm169="save"]')?.shadowRoot;
+      const list = root?.querySelector("select");
+      if (!list) return false;
+      if (pick) { list.value = pick; list.dispatchEvent(new Event("change", { bubbles: true })); }
+      root.querySelector("button.ok").click();
+      return true;
+    }, choose);
+    await new Promise((done) => setTimeout(done, 500));
+    const saved = (await worker.evaluate(() => globalThis.saved))[0];
+    const good = shown && saved && saved.account === want;
+    if (!good) failed += 1;
+    console.log(`  [${good ? "PASS" : "FAIL"}] ${name}${good ? "" : ` — list=${shown} account=${JSON.stringify(saved && saved.account)}`}`);
+    await page.close();
+  }
 } finally { await browser.close(); server.close(); }
 console.log(failed ? `save-prompt: ${failed} failed` : "save-prompt: all passed");
 process.exit(failed ? 1 : 0);

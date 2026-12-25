@@ -24,7 +24,7 @@ import { clearBioWrap, hasBioWrap, storedBioKey, idbGet, idbKeys, idbSet, saveBi
 import { createVaultJob, updateVaultJobProgress, type VaultJob, type VaultJobKind } from "@/client/bulkVault";
 import { dispatchDueNotifications } from "@/client/notifications";
 import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
-import { planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
+import { loginHost, planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
 import { dropPhoneCaught, phoneCaughtLogins, syncPhoneAutofill } from "@/native/phoneAutofill";
 import { hasPhoneBio, markBioAutoAsked, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
 import { biometricAvailable, confirmPlatformBiometric, enrollBiometric, verifyBiometric } from "@/native/bridge";
@@ -52,7 +52,7 @@ import {
   saveEkipItem,
   signInEkip,
   unlockEkipVault,
-  addEkipCatToMany,
+  addEkipCatsToMany,
   syncEkipCats,
   ekipVaultExists,
   setupEkipVault,
@@ -454,6 +454,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const clipTimer = useRef<number | null>(null);
   const accountsRef = useRef(accounts);
   const lastRefreshAt = useRef(0);
+  const bulkSaving = useRef(0); // v1.2.58: many records are being written; the live watcher waits
   const refreshRef = useRef<(id: string) => Promise<void>>(async () => undefined);
   // v1.2.15: live sync of the personal vault — changes made on another computer arrive within seconds.
   const watchKey = accounts.filter((a) => a.source === "local" && !a.locked && a.token && !a.pendingTotp).map((a) => `${a.accountId}|${a.token}`).join(",");
@@ -467,6 +468,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const [accountId, token] = [pair.slice(0, pair.lastIndexOf("|")), pair.slice(pair.lastIndexOf("|") + 1)];
         try {
           const stop = await watchVaultChanges(token, () => {
+            if (bulkSaving.current) return; // one refresh follows at the end
             if (Date.now() - lastRefreshAt.current < 4000) return; // our own save is already on screen
             void refreshRef.current(accountId);
           });
@@ -2645,6 +2647,46 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     await persistBlob({ ...account, cats: finalCats }, "cats", finalCats).catch(() => undefined);
   }
 
+  // v1.2.58: one way to save new contents for many records of a personal vault. Encrypts 48 at a time, writes in groups,
+  // refreshes once at the end; the live watcher waits meanwhile (it downloaded the whole vault again every few seconds).
+  // Returns how many records were really saved.
+  async function patchMany(account: Account, targets: OpenItem[], next: (item: OpenItem) => EntryData, onProgress?: (done: number, total: number) => void) {
+    if (!targets.length) return 0;
+    const me = [{ email: account.user.email, publicKey: account.user.publicKey }];
+    const seal = async (item: OpenItem) => {
+      const sealed = await sealItem(next(item), me, item.aesKey);
+      return { id: item.id, iv: sealed.iv, ct: sealed.ct, wraps: { ...item.wraps, ...sealed.wraps }, baseRevision: item.revision };
+    };
+    const office = targets.filter((item) => item.teamId === "office-vault");
+    const personal = targets.filter((item) => item.teamId !== "office-vault");
+    let saved = 0;
+    bulkSaving.current += 1;
+    try {
+      const { bulkPatchItems } = await import("@/lib/firebaseVault");
+      const rows: Awaited<ReturnType<typeof seal>>[] = [];
+      for (let i = 0; i < personal.length; i += 48) rows.push(...(await Promise.all(personal.slice(i, i + 48).map((item) => seal(item).catch(() => null)))).filter((row) => row !== null));
+      saved += await bulkPatchItems(account.user.email, rows, (done) => onProgress?.(done, targets.length));
+      for (let i = 0; i < office.length; i += 6) {
+        const done = await Promise.all(office.slice(i, i + 6).map(async (item) => {
+          try {
+            const { id, ...body } = await seal(item);
+            await api(`vault/items/${id}`, { method: "PATCH", token: account.token || undefined, body });
+            return 1;
+          } catch { return 0; /* changed meanwhile */ }
+        }));
+        saved += done.reduce((a: number, b) => a + b, 0);
+        onProgress?.(personal.length + Math.min(i + 6, office.length), targets.length);
+      }
+    } catch {
+      // The connection dropped: what was written stays, the rest can be run again.
+      pushToast({ text: settings.lang === "en" ? "The connection dropped: not every record was saved. Run it again to finish." : "Bağlantı koptu: kayıtların hepsi kaydedilemedi. Yeniden çalıştırınca kalanlar tamamlanır.", tone: "error" });
+    } finally {
+      bulkSaving.current -= 1;
+    }
+    await refresh(account.accountId);
+    return saved;
+  }
+
   // v1.2.11: give many records categories in one pass (auto-categorize / multi-select).
   // All missing categories are created in ONE saveCategories call (no stale-list overwrite), one refresh at the end.
   async function bulkAssignCategories(accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void, by: "auto" | "user" = "user") {
@@ -2654,10 +2696,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const total = clean.reduce((n, p) => n + p.ids.length, 0);
     if (!total) return 0;
     if (account.source === "ekip") {
-      let done = 0;
-      for (const p of clean) { await addEkipCatToMany(account.user.email, p.ids, p.name); done += p.ids.length; onProgress?.(done, total); }
+      await addEkipCatsToMany(account.user.email, clean);
+      onProgress?.(total, total);
       await refresh(account.accountId);
-      return done;
+      return total;
     }
     const cats = [...account.cats];
     const idOf = new Map<string, string>();
@@ -2680,21 +2722,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     if (!account.token || !account.privateKey) return 0;
     const me = [{ email: account.user.email, publicKey: account.user.publicKey }];
-    let done = 0;
-    for (const item of targets) {
-      try {
-        // v1.2.53: «catBy» remembers who chose it; the automatic tools never change a category the owner picked.
-        const data = normalizeEntry({ ...item.data, categoryId: want.get(item.id)!, fields: { ...item.data.fields, catBy: by }, modifiedAt: new Date().toISOString() });
-        const sealed = await sealItem(data, me, item.aesKey);
-        await api(`vault/items/${item.id}`, { method: "PATCH", token: account.token, body: { iv: sealed.iv, ct: sealed.ct, wraps: { ...item.wraps, ...sealed.wraps }, baseRevision: item.revision } });
-      } catch {
-        /* skip a record that changed meanwhile; it stays uncategorized */
-      }
-      done += 1;
-      onProgress?.(done, targets.length);
-    }
-    await refresh(account.accountId);
-    return done;
+    // v1.2.53: «catBy» remembers who chose it; the automatic tools never change a category the owner picked.
+    return patchMany(account, targets, (item) => normalizeEntry({ ...item.data, categoryId: want.get(item.id)!, fields: { ...item.data.fields, catBy: by }, modifiedAt: new Date().toISOString() }), onProgress);
   }
 
   // v1.2.12: give many records a cleaner title in one pass; one refresh at the end.
@@ -2721,19 +2750,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     if (!account.token || !account.privateKey) return 0;
     const me = [{ email: account.user.email, publicKey: account.user.publicKey }];
-    for (const item of targets) {
-      try {
-        const data = normalizeEntry({ ...item.data, name: want.get(item.id)!, modifiedAt: new Date().toISOString() });
-        const sealed = await sealItem(data, me, item.aesKey);
-        await api(`vault/items/${item.id}`, { method: "PATCH", token: account.token, body: { iv: sealed.iv, ct: sealed.ct, wraps: { ...item.wraps, ...sealed.wraps }, baseRevision: item.revision } });
-      } catch {
-        /* skip a record that changed meanwhile */
-      }
-      done += 1;
-      onProgress?.(done, targets.length);
-    }
-    await refresh(account.accountId);
-    return done;
+    return patchMany(account, targets, (item) => normalizeEntry({ ...item.data, name: want.get(item.id)!, modifiedAt: new Date().toISOString() }), onProgress);
   }
 
   // v1.2.17: set a few fields on many records at once (bookmark categories). Same path as bulkRename.
@@ -2761,19 +2778,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     if (!account.token || !account.privateKey) return 0;
     const me = [{ email: account.user.email, publicKey: account.user.publicKey }];
-    for (const item of targets) {
-      try {
-        const data = normalizeEntry({ ...next(item), modifiedAt: new Date().toISOString() });
-        const sealed = await sealItem(data, me, item.aesKey);
-        await api(`vault/items/${item.id}`, { method: "PATCH", token: account.token, body: { iv: sealed.iv, ct: sealed.ct, wraps: { ...item.wraps, ...sealed.wraps }, baseRevision: item.revision } });
-      } catch {
-        /* skip a record that changed meanwhile */
-      }
-      done += 1;
-      onProgress?.(done, targets.length);
-    }
-    await refresh(account.accountId);
-    return done;
+    return patchMany(account, targets, (item) => normalizeEntry({ ...next(item), modifiedAt: new Date().toISOString() }), onProgress);
   }
 
   async function bulkSetCategory(accountId: string, itemIds: string[], categoryName: string, onProgress?: (done: number, total: number) => void) {
@@ -3204,7 +3209,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unlocked = accounts.some((a) => !a.locked);
-    void window.desktopBridge?.setVaultState?.({ unlocked, accountCount: accounts.length, lang: settings.lang });
+    // v1.2.58: the vault names (never a record) so the extension's save panel can offer «save into…».
+    const vaults = accounts.map((a) => ({
+      id: a.accountId,
+      label: a.source === "ekip" ? "Ekip Merkezi" : `${a.user.accountKind === "office" ? (settings.lang === "en" ? "Office" : "Ofis") : (settings.lang === "en" ? "Personal" : "Kişisel")} · ${a.user.displayLabel || a.user.email}`,
+      kind: a.source === "ekip" ? "ekip" : a.user.accountKind === "office" ? "office" : "personal",
+      locked: Boolean(a.locked),
+    }));
+    void window.desktopBridge?.setVaultState?.({ unlocked, accountCount: accounts.length, lang: settings.lang, vaults });
     const bridgeEntries = unlocked
       ? accounts
           .filter((a) => !a.locked)
@@ -3215,6 +3227,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
                 const lg = primaryLogin(i.data);
                 return {
                   id: i.id,
+                  account: a.accountId,
                   name: i.data.name || "",
                   url: i.data.url || "",
                   user: lg?.user || "",
@@ -3228,9 +3241,42 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [accounts, settings.lang]);
 
   // v1.2.37: one rule for passwords caught by the browser extension and by phone autofill: every open account is searched.
-  const saveCaughtRef = useRef<(caught: CaughtLogin) => Promise<boolean>>(async () => false);
-  saveCaughtRef.current = async (caught) => {
-    const plan = planCaughtLogin(accountsRef.current, caught);
+  const saveCaughtRef = useRef<(caught: CaughtLogin, hold?: boolean) => Promise<boolean>>(async () => false);
+  // v1.2.58: a changed OFFICE password caught while the office vault is locked. Memory only, one per site + user, until
+  // that vault opens: it used to become a new personal record and the office kept the old password.
+  const officeHeld = useRef(new Map<string, CaughtLogin>());
+  const officeAsked = useRef(new Set<string>());
+  saveCaughtRef.current = async (caught, hold = false) => {
+    let plan = planCaughtLogin(accountsRef.current, caught);
+    // v1.2.58: the user picked the vault in the extension's save panel. A locked pick waits for that vault, like an office one.
+    const picked = caught.into ? accountsRef.current.find((row) => row.accountId === caught.into) : undefined;
+    if (plan.kind === "create" && picked?.locked) {
+      const key = `${loginHost(caught.host)}|${caught.user.trim().toLowerCase()}|${picked.accountId}`;
+      const opened = picked.source === "ekip" && !officeAsked.current.has(key) && await unlockRememberedEkip(picked.accountId);
+      if (opened) plan = planCaughtLogin(accountsRef.current, caught);
+      else {
+        if (hold) officeHeld.current.set(key, caught);
+        window.dispatchEvent(new CustomEvent("pm169:unlock", { detail: picked.accountId }));
+        pushToast({ text: settings.lang === "en" ? "Open the chosen vault; the login is saved there as soon as it opens." : "Seçtiğin kasayı aç; kasa açılınca giriş oraya kaydedilir.", tone: "error" });
+        officeAsked.current.add(key);
+        return false;
+      }
+    }
+    const office = plan.kind === "create" && !picked ? accountsRef.current.find((row) => row.source === "ekip" && row.locked) : undefined;
+    if (office && plan.kind === "create" && await isOfficeCopy(plan.data, readOfficeFp())) {
+      const key = `${loginHost(caught.host)}|${caught.user.trim().toLowerCase()}`;
+      const opened = !officeAsked.current.has(key) && await unlockRememberedEkip(office.accountId);
+      if (opened) plan = planCaughtLogin(accountsRef.current, caught);
+      else {
+        if (hold) officeHeld.current.set(key, caught);
+        if (hold || !officeAsked.current.has(key)) {
+          window.dispatchEvent(new CustomEvent("pm169:unlock", { detail: office.accountId }));
+          pushToast({ text: settings.lang === "en" ? "This is an office password. Open the Ekip Merkezi vault first; it is saved there as soon as the vault opens." : "Bu bir ofis şifresi. Önce Ekip Merkezi kasasını aç; kasa açılınca oraya kaydedilir.", tone: "error" });
+        }
+        officeAsked.current.add(key);
+        return false;
+      }
+    }
     if (plan.kind === "same") return true;
     if (plan.kind === "none") return false;
     await saveItem(plan.accountId, plan.data, plan.kind === "update" ? plan.item : null);
@@ -3240,6 +3286,24 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       : (settings.lang === "en" ? `Saved new login for ${name}.` : `${name} için yeni şifre kaydedildi.`), tone: "ok" });
     return true;
   };
+
+  // v1.2.58: the office vault is open now: write what waited for it.
+  // A vault picked in the save panel waits the same way, and is written as soon as that vault opens.
+  const openIds = accounts.filter((row) => !row.locked).map((row) => row.accountId).sort().join("|");
+  useEffect(() => {
+    const isOpen = (id: string) => accountsRef.current.some((row) => row.accountId === id && !row.locked);
+    const officeOpen = accountsRef.current.some((row) => row.source === "ekip" && !row.locked);
+    const waiting = [...officeHeld.current.entries()].filter(([, caught]) => caught.into ? isOpen(caught.into) : officeOpen);
+    if (!waiting.length) return;
+    officeAsked.current.clear();
+    void (async () => {
+      for (const [key, caught] of waiting) {
+        if (await saveCaughtRef.current(caught).catch(() => false)) officeHeld.current.delete(key);
+        else pushToast({ text: settings.lang === "en" ? "The office password could not be saved." : "Ofis şifresi kaydedilemedi.", tone: "error" });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openIds]);
 
   // v1.2.37: phone autofill — bring in passwords caught by other apps first, then hand over the current logins.
   const phoneFillBusy = useRef(false);
@@ -3268,8 +3332,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     window.desktopBridge?.onBridgeSaveCredential?.((payload) => {
       if (!payload?.password) return;
-      const caught = { host: payload.url || payload.origin, url: payload.url || payload.origin, title: payload.title, user: payload.username || "", pass: payload.password };
-      void saveCaughtRef.current(caught).catch(() => pushToast({ text: settings.lang === "en" ? "The password could not be saved." : "Şifre kaydedilemedi.", tone: "error" }));
+      const caught = { host: payload.url || payload.origin, url: payload.url || payload.origin, title: payload.title, user: payload.username || "", pass: payload.password, into: payload.account || undefined };
+      void saveCaughtRef.current(caught, true).catch(() => pushToast({ text: settings.lang === "en" ? "The password could not be saved." : "Şifre kaydedilemedi.", tone: "error" }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

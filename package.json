@@ -1,6 +1,6 @@
 {
   "name": "sixteen-nine-password-manager",
-  "version": "1.2.57",
+  "version": "1.2.58",
   "private": true,
   "license": "Apache-2.0",
   "author": "Onaltıyadokuz Stüdyo (16:9 Studio)",
@@ -13,7 +13,7 @@
     "migrate": "node scripts/migrate.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "security-check": "node scripts/security-check.mjs",
-    "test": "npm run unit-checks && tsx tests/v126GoogleVault.test.ts && tsx tests/v127.test.ts && tsx tests/v128.test.ts && tsx tests/v129.test.ts && tsx tests/v1211.test.ts && tsx tests/v1212.test.ts && tsx tests/v1213.test.ts && tsx tests/v1214.test.ts && tsx tests/v1215.test.ts && tsx tests/v1217.test.ts && tsx tests/v1218.test.ts && tsx tests/v1219.test.ts && tsx tests/v1220.test.ts && tsx tests/v1221.test.ts && tsx tests/v1222.test.ts && tsx tests/v1223.test.ts && tsx tests/v1231.test.ts && tsx tests/v1232.test.ts && tsx tests/v1235.test.ts && tsx tests/v1236mobile.test.ts && tsx tests/v1237phonebio.test.ts && tsx tests/v1237autofill.test.ts && tsx tests/v1237delete.test.ts && tsx tests/v1237ui.test.ts && tsx tests/v1240.test.ts && tsx tests/v1241.test.ts && tsx tests/v1242.test.ts && tsx tests/v1243.test.ts && tsx tests/v1244.test.ts && tsx tests/v1245.test.ts && tsx tests/v1245access.test.ts && tsx tests/v1246admins.test.ts && tsx tests/v1246ext.test.ts && tsx tests/v1248security.test.ts && tsx tests/v1251.test.ts && tsx tests/v1252.test.ts && tsx tests/v1253cat.test.ts && tsx tests/v1254hello.test.ts && tsx tests/v1255security.test.ts && tsx tests/v1256settings.test.ts && tsx tests/cryptoV2.test.ts && tsx tests/phase2.test.ts && tsx tests/firestoreRules.test.ts && npm run security-check",
+    "test": "npm run unit-checks && tsx tests/v126GoogleVault.test.ts && tsx tests/v127.test.ts && tsx tests/v128.test.ts && tsx tests/v129.test.ts && tsx tests/v1211.test.ts && tsx tests/v1212.test.ts && tsx tests/v1213.test.ts && tsx tests/v1214.test.ts && tsx tests/v1215.test.ts && tsx tests/v1217.test.ts && tsx tests/v1218.test.ts && tsx tests/v1219.test.ts && tsx tests/v1220.test.ts && tsx tests/v1221.test.ts && tsx tests/v1222.test.ts && tsx tests/v1223.test.ts && tsx tests/v1231.test.ts && tsx tests/v1232.test.ts && tsx tests/v1235.test.ts && tsx tests/v1236mobile.test.ts && tsx tests/v1237phonebio.test.ts && tsx tests/v1237autofill.test.ts && tsx tests/v1237delete.test.ts && tsx tests/v1237ui.test.ts && tsx tests/v1240.test.ts && tsx tests/v1241.test.ts && tsx tests/v1242.test.ts && tsx tests/v1243.test.ts && tsx tests/v1244.test.ts && tsx tests/v1245.test.ts && tsx tests/v1245access.test.ts && tsx tests/v1246admins.test.ts && tsx tests/v1246ext.test.ts && tsx tests/v1248security.test.ts && tsx tests/v1251.test.ts && tsx tests/v1252.test.ts && tsx tests/v1253cat.test.ts && tsx tests/v1254hello.test.ts && tsx tests/v1255security.test.ts && tsx tests/v1256settings.test.ts && tsx tests/v1258.test.ts && tsx tests/v1258vault.test.ts && tsx tests/cryptoV2.test.ts && tsx tests/phase2.test.ts && tsx tests/firestoreRules.test.ts && npm run security-check",
     "unit-checks": "tsx scripts/unit-checks.ts",
     "cap:sync": "cap sync",
     "cap:ios": "cap open ios",

@@ -453,12 +453,12 @@ export async function syncEkipCats(email: string, ops: { renames: [string, strin
   await setDoc(doc(session.db, "vaultCats", session.email), { ...catsPayload(state), updatedAt: serverTimestamp() });
 }
 
-/** v1.2.11: add one category to many office records in a single vaultCats write. */
-export async function addEkipCatToMany(email: string, itemIds: string[], name: string) {
+/** v1.2.11 / v1.2.58: add categories to many office records in ONE vaultCats write (every write makes each open device re-read). */
+export async function addEkipCatsToMany(email: string, plan: { name: string; ids: string[] }[]) {
   const session = sessions.get(email.toLowerCase());
   if (!session) throw new Error("locked");
   let state = session.cats;
-  for (const id of itemIds) {
+  for (const { name, ids } of plan) for (const id of ids) {
     const next = setRecordCats(state, id, [...catsOf(state, id), name]);
     if (next.ok) state = next.state;
   }

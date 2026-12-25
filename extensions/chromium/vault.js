@@ -451,6 +451,7 @@
     saveCapture,
     rememberCapture,
     publicState,
+    anyOpen: async () => Object.keys(await unlockedMap()).length > 0,
     refreshItems,
     scrubLocalSecrets,
     lockAll,

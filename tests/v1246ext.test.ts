@@ -33,7 +33,9 @@ check("3. every browser loads siteMatch.js before crypto.js; manifests 1.2.47; f
   assert.ok(readFileSync("extensions/chromium/background.js", "utf8").includes('importScripts("siteMatch.js", "crypto.js"'));
   const ff = JSON.parse(readFileSync("extensions/firefox/manifest.json", "utf8"));
   assert.deepEqual(ff.background.scripts.slice(0, 2), ["siteMatch.js", "crypto.js"]);
-  for (const b of ["chromium", "firefox", "safari"]) assert.equal(JSON.parse(readFileSync(`extensions/${b}/manifest.json`, "utf8")).version, "1.2.47");
+  // v1.2.58: Chromium/Safari moved on; Firefox stays on the AMO-signed 1.2.47 until 1.2.58 is signed there.
+  for (const b of ["chromium", "safari"]) assert.equal(JSON.parse(readFileSync(`extensions/${b}/manifest.json`, "utf8")).version, "1.2.58");
+  assert.equal(JSON.parse(readFileSync("extensions/firefox/manifest.json", "utf8")).version, "1.2.47");
   for (const b of ["firefox", "safari"]) assert.equal(readFileSync(`extensions/${b}/siteMatch.js`, "utf8"), readFileSync("extensions/chromium/siteMatch.js", "utf8"));
   assert.ok(readFileSync("scripts/build-firebase.mjs", "utf8").includes("scripts/build-ext-sitematch.mjs"));
 });

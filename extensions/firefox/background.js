@@ -405,6 +405,7 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           title: message.title || (sender.tab && sender.tab.title) || "",
           username: message.username || "",
           password: message.password || "",
+          account: message.account || "",
         }),
       }, 1500);
       return result ? { ok: Boolean(result.ok), ...result } : { ok: false };
@@ -473,6 +474,11 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
           desktopUnlocked: desktop.unlocked,
         },
       };
+    }
+    if (message.type === "ekipHello") {
+      // v1.2.58: Ekip Merkezi's «169 yüklü mü?» box: open or not, nothing else. Asking does not extend the auto-lock.
+      const [open, desktop] = await Promise.all([PM169Vault.anyOpen(), checkDesktopStatus()]);
+      return { ok: true, open: open || desktop.unlocked };
     }
     if (message.type === "setLang") {
       const lang = await PM169Vault.setLang(message.lang);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "169 Password Manager",
-  "version": "1.2.47",
+  "version": "1.2.58",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt+RdCbtGrWttHK0xAYvVTMAnMfS5keeVcesbQ73oCjazfH3LCG3n3768mcBPKyIw57iHov215XCI/NcWkImsA7V31o+dxCZbP0O105Qpe3rgqlIrXt1XhiKUnBh0TA7cgpuq4ryHGMGjOJPjKwIL9r+15f252ttRlXErS7Jx+kinHBPDYz6mtMcdoU39icGNstsB+YBWc5tjEAABeUaF2OMtV4iIqOFbCv4yWimtNr8xI0WZK+3sqZ3xjwpb4swV4MftcRk0j5wy1H+Efo+N2AwfapSIFJ/oUT9aFD6J+7IeUcEgWwo/1s9s/dqY595wtfFtDjaHS7QiLPYaPbpTtwIDAQAB",
   "description": "Zero-knowledge multi-account autofill for 169 Password Manager.",
   "minimum_chrome_version": "102",

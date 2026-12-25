@@ -22,9 +22,9 @@ declare global {
       paletteDone?: () => Promise<boolean>;
       paletteFill?: (payload: { username: string; password: string; fields?: string[]; submit?: boolean }) => Promise<{ ok: boolean; error?: string }>;
       setLockedScreen?: (kind: "unlock" | "signin") => Promise<boolean>;
-      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string }) => Promise<boolean>;
+      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
       syncBridgeEntries?: (entries: { id: string; name: string; url: string; user: string; pass: string; totp: string }[]) => Promise<boolean>;
-      onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string }) => void) => void;
+      onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string; account?: string }) => void) => void;
       clearClipboardIfMatch?: (expected: string) => Promise<boolean>;
       activeWindow: () => Promise<{ title: string; process: string; bundleId: string; windowId: string }>;
       autotype: (payload: { username: string; password: string }) => Promise<{ ok: boolean; error?: string }>;
@@ -39,9 +39,9 @@ declare global {
       onLockFromTray?: (cb: () => void) => void;
       onFocusUnlock?: (cb: () => void) => void;
       setLockedScreen?: (kind: "unlock" | "signin") => Promise<boolean>;
-      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string }) => Promise<boolean>;
+      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
       syncBridgeEntries?: (entries: { id: string; name: string; url: string; user: string; pass: string; totp: string }[]) => Promise<boolean>;
-      onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string }) => void) => void;
+      onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string; account?: string }) => void) => void;
       clearClipboardIfMatch?: (expected: string) => Promise<boolean>;
       setAppUrl?: (url: string) => Promise<string>;
       getAppUrl?: () => Promise<string>;

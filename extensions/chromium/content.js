@@ -820,7 +820,7 @@
     try { await chrome.storage.local.set({ [NEVER_KEY]: list.slice(-500) }); } catch { /* ignore */ }
   }
 
-  function showSaveBanner({ isUpdate, username, password, oldPassword }) {
+  function showSaveBanner({ isUpdate, username, password, oldPassword, vaults, suggest }) {
     if (activeBanner) activeBanner.remove();
     const L = (navigator.language || "tr").slice(0, 2) === "en" ? "en" : "tr";
     const host = document.createElement("div");
@@ -849,6 +849,10 @@
       .link:hover { color: #fbbf24; }
       .ok { background: #10b981; border: 0; color: #052e16; font-weight: 700; }
       .ok:disabled { opacity: .6; cursor: default; }
+      .vault { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 6px; margin: 8px 0 2px; }
+      .vault span { color: #94a3b8; font-size: 12px; }
+      .vault select { background: #0b0e12; color: #e6edf3; border: 1px solid #2a333b; border-radius: 7px; padding: 5px 8px; font: 12.5px/1.3 "Segoe UI", system-ui, sans-serif; min-width: 0; }
+      .vault select:focus { outline: 2px solid rgba(16,185,129,.55); outline-offset: 1px; }
     </style><div class="card" role="dialog"></div>`;
     const card = shadow.querySelector(".card");
     const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -879,6 +883,25 @@
     };
     if (isUpdate && oldPassword) card.appendChild(pwRow(L === "en" ? "Old" : "Eski", oldPassword, "old"));
     card.appendChild(pwRow(L === "en" ? (isUpdate ? "New" : "Password") : (isUpdate ? "Yeni" : "Şifre"), password, "new"));
+    // v1.2.58: a new login goes to the vault that already keeps this site (picked for you); another one can be chosen.
+    let vaultPick = null;
+    let vaultChosen = false; // an untouched list is only a hint: the app itself decides (a locked office vault must still be asked for)
+    const choices = !isUpdate && Array.isArray(vaults) ? vaults.filter((v) => v && v.id) : [];
+    if (choices.length > 1) {
+      const row = mk("div", "vault");
+      vaultPick = document.createElement("select");
+      vaultPick.setAttribute("aria-label", L === "en" ? "Save into" : "Kaydedilecek kasa");
+      for (const v of choices) {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = v.label + (v.locked ? (L === "en" ? " (locked)" : " (kilitli)") : "");
+        if (v.id === suggest) opt.selected = true;
+        vaultPick.appendChild(opt);
+      }
+      vaultPick.addEventListener("change", () => { vaultChosen = true; });
+      row.append(mk("span", "", L === "en" ? "Vault" : "Kasa"), vaultPick);
+      card.appendChild(row);
+    }
 
     const acts = mk("div", "acts");
     if (!isUpdate) {
@@ -899,9 +922,13 @@
         title: document.title || location.hostname,
         username,
         password,
+        account: vaultPick && vaultChosen ? vaultPick.value : "",
       }).then((res) => {
         if (res && res.ok === false) throw new Error(res.error || "failed");
-        title.textContent = isUpdate ? (L === "en" ? "Password updated ✓" : "Şifre güncellendi ✓") : (L === "en" ? "Login saved ✓" : "Giriş kaydedildi ✓");
+        const waits = vaultPick && vaultChosen && choices.some((v) => v.id === vaultPick.value && v.locked);
+        title.textContent = waits
+          ? (L === "en" ? "Open that vault in 169 — it is saved there as soon as it opens." : "O kasayı 169'da aç — açılınca oraya kaydedilir.")
+          : isUpdate ? (L === "en" ? "Password updated ✓" : "Şifre güncellendi ✓") : (L === "en" ? "Login saved ✓" : "Giriş kaydedildi ✓");
         acts.remove();
         window.setTimeout(close, 1400);
       }).catch(() => {
@@ -933,7 +960,7 @@
         if (matching) {
           if (matching.pass !== password) showSaveBanner({ isUpdate: true, username: username || matching.user, password, oldPassword: matching.pass });
         } else {
-          showSaveBanner({ isUpdate: false, username, password, oldPassword: "" });
+          showSaveBanner({ isUpdate: false, username, password, oldPassword: "", vaults: res.vaults, suggest: res.suggest });
         }
       }).catch(() => undefined);
     });
@@ -1051,6 +1078,22 @@
     window.addEventListener("storage", syncAppPrefs);
   }
 
+  // v1.2.58: Ekip Merkezi shows whether 169 is installed and open in this browser. Only its own two addresses get an
+  // answer, and only «installed, version, open or not»: never a record, an account or an e-mail.
+  const EKIP_APP = window === window.top && ["https://your-team-firebase-project.web.app", "https://your-team-firebase-project.firebaseapp.com"].includes(location.origin);
+  async function tellEkip() {
+    if (!EKIP_APP) return;
+    const res = await chrome.runtime.sendMessage({ type: "ekipHello" }).catch(() => null);
+    window.postMessage({ source: "169-password-manager", type: "PM169_STATUS", version: chrome.runtime.getManifest().version, open: Boolean(res && res.open) }, location.origin);
+  }
+  if (EKIP_APP) {
+    window.addEventListener("message", (event) => {
+      if (event.source !== window || event.origin !== location.origin) return;
+      if (event.data && event.data.source === "ekip-merkezi-app" && event.data.type === "PM169_HELLO") void tellEkip();
+    });
+    void tellEkip();
+  }
+
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || !message.type) return;
     if (message.type === "probe") {
@@ -1063,6 +1106,7 @@
       return;
     }
     if (message.type === "vaultStateChanged") {
+      void tellEkip();
       void loadProfiles(true).then(scan);
       sendResponse({ ok: true });
     }

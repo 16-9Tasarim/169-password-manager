@@ -35,6 +35,8 @@ let isQuitting = false;
 let appUrl = process.env.PM169_APP_URL || process.env.ELECTRON_START_URL || "";
 let vaultState = { unlocked: false, accountCount: 0, lang: "tr" };
 let bridgeEntries = [];
+// v1.2.58: vault names only (id, label, kind, locked) for the extension's «save into…» choice.
+let bridgeVaults = [];
 
 // v1.2.35: Microsoft Store (MSIX) build. Windows starts it through the package's StartupTask, which passes no
 // arguments, so a launch in the first minutes after sign-in counts as the silent start-up (tray only).
@@ -463,7 +465,11 @@ function executeBridgeAction(action, body = {}) {
     const matched = bridgeEntries
       .filter((e) => hostMatches(e.url, originHost))
       .map((e) => ({ id: e.id, name: e.name, user: e.user, pass: e.pass, hasTotp: Boolean(e.totp) }));
-    return { ok: true, unlocked: true, entries: matched };
+    // The vault that already keeps this site's records, else the first open personal one.
+    const keeps = bridgeEntries.find((e) => e.account && hostMatches(e.url, originHost) && bridgeVaults.some((v) => v.id === e.account && !v.locked));
+    const personal = bridgeVaults.find((v) => !v.locked && v.kind !== "ekip") || bridgeVaults.find((v) => !v.locked);
+    const suggest = (keeps && keeps.account) || (personal && personal.id) || "";
+    return { ok: true, unlocked: true, entries: matched, vaults: bridgeVaults, suggest };
   }
   if (action === "totp") {
     if (!vaultState.unlocked) return { ok: true, unlocked: false, codes: [] };
@@ -490,6 +496,7 @@ function executeBridgeAction(action, body = {}) {
         title: String(body.title || ""),
         username: String(body.username || ""),
         password: String(body.password || ""),
+        account: bridgeVaults.some((v) => v.id === String(body.account || "")) ? String(body.account) : "",
       });
     }
     return { ok: true };
@@ -780,6 +787,7 @@ async function startEkipGoogleSignIn() {
 
 function lockAll() {
   bridgeEntries = [];
+  bridgeVaults = [];
   vaultState = { ...vaultState, unlocked: false };
   refreshTray();
   if (win && !win.isDestroyed()) win.webContents.send("pm169:lock");
@@ -950,6 +958,7 @@ ipcMain.handle("pm169:sync-bridge-entries", (_event, entries) => {
   }
   bridgeEntries = entries.slice(0, 5000).map((e) => ({
     id: String(e.id || ""),
+    account: String(e.account || ""),
     name: String(e.name || ""),
     url: String(e.url || ""),
     user: String(e.user || ""),
@@ -961,6 +970,9 @@ ipcMain.handle("pm169:sync-bridge-entries", (_event, entries) => {
 ipcMain.handle("pm169:set-vault-state", (_event, next) => {
   if (next && !next.unlocked) bridgeEntries = [];
   if (next && typeof next === "object") {
+    bridgeVaults = next.unlocked && Array.isArray(next.vaults)
+      ? next.vaults.slice(0, 20).map((v) => ({ id: String(v.id || "").slice(0, 200), label: String(v.label || "").slice(0, 120), kind: ["personal", "office", "ekip"].includes(v.kind) ? v.kind : "personal", locked: Boolean(v.locked) })).filter((v) => v.id)
+      : [];
     vaultState = {
       unlocked: Boolean(next.unlocked),
       accountCount: Number(next.accountCount) || 0,

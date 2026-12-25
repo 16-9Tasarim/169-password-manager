@@ -2,7 +2,8 @@ import { emptyEntry, normalizeEntry, type EntryData, type OpenItem } from "@/cli
 
 /** Where a password caught on a site (browser extension) or in another app (phone autofill) belongs. */
 export type CaughtAccount = { accountId: string; source: string; locked: boolean; items: OpenItem[] };
-export type CaughtLogin = { host: string; url?: string; title?: string; user: string; pass: string; account?: string; item?: string };
+/** `into`: v1.2.58, the vault the user picked in the extension's save panel (new records only). */
+export type CaughtLogin = { host: string; url?: string; title?: string; user: string; pass: string; account?: string; item?: string; into?: string };
 export type CaughtPlan =
   | { kind: "same" }
   | { kind: "update"; accountId: string; item: OpenItem; data: EntryData }
@@ -21,6 +22,13 @@ export function loginHost(raw: string) {
 /** The page's own host or a subdomain of the saved one; never the other way round. */
 export function hostFits(page: string, saved: string) {
   return Boolean(page && saved) && (page === saved || (!page.startsWith(APP) && !saved.startsWith(APP) && saved.includes(".") && page.endsWith(`.${saved}`)));
+}
+
+/** v1.2.58: where a NEW login for this site belongs: the open vault that already keeps this site's records (office site →
+ * office vault), otherwise the first personal one. */
+export function suggestedVault<T extends CaughtAccount>(open: T[], host: string): T | undefined {
+  const keeps = (row: T) => row.items.some((item) => !item.deletedAt && (item.data.kind === "web" || item.data.kind === "app") && hostFits(host, loginHost(item.data.url)));
+  return open.find(keeps) || open.find((row) => row.source !== "ekip");
 }
 
 /** Looks through every open account (not only the first): the exact host wins over a parent domain. */
@@ -46,7 +54,7 @@ export function planCaughtLogin(accounts: CaughtAccount[], caught: CaughtLogin):
     data.logins[hit.index].pass = caught.pass;
     return { kind: "update", accountId: hit.row.accountId, item: hit.item, data };
   }
-  const home = open.find((row) => row.source !== "ekip") || open[0];
+  const home = open.find((row) => row.accountId === caught.into) || suggestedVault(open, host) || open[0];
   if (!home) return { kind: "none" };
   const data = emptyEntry(app ? "app" : "web");
   data.name = caught.title || host;

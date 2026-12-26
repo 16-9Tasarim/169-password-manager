@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { mock } from "node:test";
+import { pathToFileURL } from "node:url";
 
 // Module stand-ins need a Node flag: start once more with it.
 if (!(mock as { module?: unknown }).module) {
   const run = spawnSync(process.execPath, ["--experimental-test-module-mocks", "--import", "tsx", "tests/v1237delete.test.ts"], { stdio: "inherit" });
   process.exit(run.status ?? 1);
+}
+
+// The app code reaches Firebase through require(), this file through import(); the package has a separate file for each.
+// Node 22 only replaces the import() one, so the real Firebase would answer the app. Replace both.
+const require = createRequire(pathToFileURL("tests/v1237delete.test.ts"));
+function standIn(name: string, namedExports: Record<string, unknown>) {
+  mock.module(name, { namedExports });
+  if (require(name).__standIn) return;
+  mock.module(pathToFileURL(require.resolve(name)).href, { namedExports });
+  assert.ok(require(name).__standIn, `${name} must be the stand-in, not the real one`);
 }
 
 async function main() {
@@ -16,15 +28,15 @@ let userDeleted = 0, passwordTries = 0;
 const user = { uid: "u1", email: "a@b.co", providerData: [{ providerId: "google.com" }], metadata: { lastSignInTime: "" } } as Record<string, any>;
 const auth = { currentUser: user, authStateReady: async () => undefined };
 const realAuth = await import("firebase/auth"), realStore = await import("firebase/firestore");
-mock.module("firebase/auth", { namedExports: { ...realAuth, getAuth: () => auth, setPersistence: async () => undefined,
+standIn("firebase/auth", { ...realAuth, __standIn: true, getAuth: () => auth, setPersistence: async () => undefined,
   signInWithEmailAndPassword: async (_a: unknown, _e: string, p: string) => { passwordTries++; if (p !== "right-verifier-123456") throw new Error("x"); return { user }; },
-  deleteUser: async () => { userDeleted++; } } });
-mock.module("firebase/firestore", { namedExports: { ...realStore, getFirestore: () => ({}), initializeFirestore: () => ({}),
+  deleteUser: async () => { userDeleted++; } });
+standIn("firebase/firestore", { ...realStore, __standIn: true, getFirestore: () => ({}), initializeFirestore: () => ({}),
   doc: (_d: unknown, ...path: string[]) => path.join("/"), collection: (_d: unknown, ...path: string[]) => path.join("/"),
   getDoc: async () => ({ exists: () => true, data: () => ({}) }),
   getDocs: async (path: string) => ({ docs: [1, 2].map((n) => ({ ref: `${path}/${n}` })) }),
   query: (path: string) => path, where: () => null,
-  deleteDoc: async (path: string) => { gone.push(path); } } });
+  deleteDoc: async (path: string) => { gone.push(path); } });
 const { firebaseApi } = await import("../src/lib/firebaseVault");
 const wipe = (authVerifier: string) => firebaseApi("account", { method: "DELETE", token: "a@b.co", body: { authVerifier } });
 const code = (error: unknown) => (error as { code?: string }).code;

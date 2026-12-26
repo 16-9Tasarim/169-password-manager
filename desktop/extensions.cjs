@@ -114,6 +114,7 @@ function detectBrowsers() {
         ["edge", "Edge", "/Applications/Microsoft Edge.app"],
         ["opera", "Opera", "/Applications/Opera.app"],
         ["brave", "Brave", "/Applications/Brave Browser.app"],
+        ["vivaldi", "Vivaldi", "/Applications/Vivaldi.app"],
         ["firefox", "Firefox", "/Applications/Firefox.app"],
         ["safari", "Safari", "/Applications/Safari.app"],
       ]
@@ -123,6 +124,7 @@ function detectBrowsers() {
           ["edge", "Edge", firstExisting([path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"), path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe")])],
           ["opera", "Opera", firstExisting([path.join(local, "Programs", "Opera", "opera.exe"), path.join(pf, "Opera", "opera.exe")])],
           ["brave", "Brave", firstExisting([path.join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"), path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")])],
+          ["vivaldi", "Vivaldi", firstExisting([path.join(local, "Vivaldi", "Application", "vivaldi.exe"), path.join(pf, "Vivaldi", "Application", "vivaldi.exe"), path.join(pf86, "Vivaldi", "Application", "vivaldi.exe")])],
           ["firefox", "Firefox", firstExisting([path.join(pf, "Mozilla Firefox", "firefox.exe"), path.join(pf86, "Mozilla Firefox", "firefox.exe")])],
           ["tor", "Tor Browser", firstExisting([path.join(home, "Desktop", "Tor Browser", "Browser", "firefox.exe"), path.join(local, "Tor Browser", "Browser", "firefox.exe")])],
         ]
@@ -179,6 +181,8 @@ function registerNativeHost(browserId, manifestPath) {
       edge: `HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\${HOST_NAME}`,
       opera: `HKCU\\Software\\Opera Software\\NativeMessagingHosts\\${HOST_NAME}`,
       brave: `HKCU\\Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\${HOST_NAME}`,
+      // Vivaldi has no key of its own on Windows: its Chromium code looks up Chromium's key, then Chrome's.
+      vivaldi: `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${HOST_NAME}`,
       firefox: `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}`,
       tor: `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}`,
     };
@@ -199,6 +203,7 @@ function macHostDirs() {
     edge: path.join(os.homedir(), "Library", "Application Support", "Microsoft Edge", "NativeMessagingHosts"),
     opera: path.join(os.homedir(), "Library", "Application Support", "com.operasoftware.Opera", "NativeMessagingHosts"),
     brave: path.join(os.homedir(), "Library", "Application Support", "BraveSoftware", "Brave-Browser", "NativeMessagingHosts"),
+    vivaldi: path.join(os.homedir(), "Library", "Application Support", "Vivaldi", "NativeMessagingHosts"),
     firefox: path.join(os.homedir(), "Library", "Application Support", "Mozilla", "NativeMessagingHosts"),
   };
 }
@@ -211,6 +216,7 @@ function extensionsUrl(browserId) {
   if (browserId === "edge") return "edge://extensions";
   if (browserId === "opera") return "opera://extensions";
   if (browserId === "brave") return "brave://extensions";
+  if (browserId === "vivaldi") return "vivaldi://extensions";
   if (browserId === "firefox" || browserId === "tor") return "about:debugging#/runtime/this-firefox";
   if (browserId === "safari") return "https://support.apple.com/guide/safari/ibrw1074/mac";
   return "chrome://extensions";
@@ -271,7 +277,7 @@ function registerChromiumHosts() {
   try {
     const manifestPath = writeHostManifest(path.join(userExtRoot(), "native-messaging"), false);
     for (const browser of detectBrowsers()) {
-      if (browser.installed && ["chrome", "edge", "brave", "opera"].includes(browser.id)) registerNativeHost(browser.id, manifestPath);
+      if (browser.installed && ["chrome", "edge", "brave", "opera", "vivaldi"].includes(browser.id)) registerNativeHost(browser.id, manifestPath);
     }
     // v1.2.36: the signed Firefox add-on, too (one HKCU key shared by Firefox and Tor Browser).
     if (detectBrowsers().some((b) => b.installed && (b.id === "firefox" || b.id === "tor"))) {

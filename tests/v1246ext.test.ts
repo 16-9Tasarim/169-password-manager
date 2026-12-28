@@ -35,11 +35,11 @@ check("3. every browser loads siteMatch.js before crypto.js; manifests 1.2.47; f
   const ff = JSON.parse(readFileSync("extensions/firefox/manifest.json", "utf8"));
   assert.deepEqual(ff.background.scripts.slice(0, 2), ["siteMatch.js", "crypto.js"]);
   // v1.2.59: all three on 1.2.58; Firefox's is the AMO-signed 1.2.58 (public/downloads + firefox-updates.json match it).
-  // v1.2.60: Chromium + Safari 1.2.60 (new app-connected window); Firefox stays on the AMO-signed 1.2.58 until re-signed.
+  // v1.2.61: all three on 1.2.61; Firefox's is the AMO-signed 1.2.61 (28.12.2026).
   for (const b of ["chromium", "safari"]) assert.equal(JSON.parse(readFileSync(`extensions/${b}/manifest.json`, "utf8")).version, "1.2.61");
-  assert.equal(JSON.parse(readFileSync("extensions/firefox/manifest.json", "utf8")).version, "1.2.58");
+  assert.equal(JSON.parse(readFileSync("extensions/firefox/manifest.json", "utf8")).version, "1.2.61");
   const upd = JSON.parse(readFileSync("public/updates/firefox-updates.json", "utf8")).addons["password-manager@example.com"].updates[0];
-  assert.equal(upd.version, "1.2.58");
+  assert.equal(upd.version, "1.2.61");
   // The signed .xpi is not in the public repository: compare only where it exists.
   if (existsSync("public/downloads/169-firefox-extension.xpi")) assert.equal(upd.update_hash, `sha256:${createHash("sha256").update(readFileSync("public/downloads/169-firefox-extension.xpi")).digest("hex")}`);
   for (const b of ["firefox", "safari"]) assert.equal(readFileSync(`extensions/${b}/siteMatch.js`, "utf8"), readFileSync("extensions/chromium/siteMatch.js", "utf8"));

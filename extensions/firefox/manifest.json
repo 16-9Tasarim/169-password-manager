@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "169 Password Manager",
-  "version": "1.2.58",
+  "version": "1.2.61",
   "description": "Autofill for 169 Password Manager. Encrypted on your device.",
   "browser_specific_settings": {
     "gecko": {

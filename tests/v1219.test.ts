@@ -30,7 +30,8 @@ check("4. Store links: only https, editable per browser, download path fixed", (
   assert.equal(validStoreUrl("javascript:alert(1)"), "");
   assert.equal(validStoreUrl("  "), "");
   const v = read("src/ui/ExtensionsView.tsx");
-  assert.ok(v.includes("/downloads/${file}") && v.includes("169-chromium-extension.zip") && !v.includes("/extensions/${file}"));
+  // v1.2.60: Chromium browsers install from the public Chrome Web Store page instead of the zip download.
+  assert.ok(v.includes("chromewebstore.google.com/detail/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && !v.includes("/extensions/${file}"));
   assert.ok(v.includes('data-testid="store-link-edit"') && v.includes('data-testid="store-open"'));
 });
 

@@ -6,7 +6,7 @@ It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its ow
 
 > 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
 
-**Current version: 1.2.58** (December 2026).
+**Current version: 1.2.61** (December 2026).
 
 ---
 
@@ -52,6 +52,9 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Recent changes
 
+- **1.2.61:** on phones the bottom «More» button lists every section, and an open note fits the screen.
+- **1.2.60:** a Books tab next to Notes (`src/ui/BooksView.tsx`, `src/client/books.ts`): books are encrypted vault items; to find a cover, only the title and author are sent to Open Library. Notes take pictures and tables inside the text, fonts and favourites. The browser extension became simpler and has no password or pairing step while the desktop app is open.
+- **1.2.59:** passkey provider for Windows (`desktop/passkey`, `desktop/passkeyProvider.cjs`); passkeys are kept in the vault, the native helper holds no keys.
 - **1.2.58:** the save prompt suggests the vault that already holds logins for the site and lets you pick another one; a login caught while the team vault is locked waits and is saved there after unlock instead of going to the personal vault; bulk category, title and field changes are written in batches; the extension tells only the configured team site whether it is installed and unlocked.
 - **1.2.57:** the desktop update list (`updates/latest.json`) is signed with Ed25519 and the app installs only what a valid signature names (`desktop/updater.cjs`, `scripts/write-update-meta.mjs`; generate your own key pair and put your public key in `UPDATE_PUBLIC_KEYS`); in a plain browser tab the remembered vault copy and the browser Hello key are locked with a key held in a session cookie, so they are forgotten when the browser closes; extensions installed from the app folder are refreshed at start-up.
 - **1.2.56:** simpler security settings (plain explanations, real switches); the unfinished admin-approved recovery row and the Crypto v2 upgrade offer were removed from Settings (accounts already on v2 keep their Emergency Kit); the auto-categorize chip is icon-only.

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const crypto = require("node:crypto");
+const { spawn } = require("node:child_process");
 
 const HOST_NAME = "com.onaltiyadokuz.passwordmanager";
 
@@ -99,6 +100,23 @@ function forwardToDesktop(message, config) {
   });
 }
 
+// v1.2.60: Sticky-like — the extension button «Uygulamayı aç» starts 169 when it is closed. Only the app this host
+// belongs to is started (the same executable that runs this script), never anything named by the browser.
+let launchedAt = 0;
+function launchDesktopApp() {
+  if (Date.now() - launchedAt < 8000) return { ok: true, launched: true };
+  try {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(process.execPath, ["--from-extension"], { detached: true, stdio: "ignore", env, windowsHide: false });
+    child.unref();
+    launchedAt = Date.now();
+    return { ok: true, launched: true };
+  } catch {
+    return { ok: false, error: "launch_failed", host: HOST_NAME };
+  }
+}
+
 function runStdioHost() {
   let pendingBuf = Buffer.alloc(0);
   process.stdin.on("data", (chunk) => {
@@ -117,7 +135,9 @@ function runStdioHost() {
         process.stdout.write(encodeNativeMessage({ ok: true, host: HOST_NAME, protocol: 2, running: Boolean(readIpcConfig()) }));
         continue;
       }
+      const wantsLaunch = msg && msg.action === "launch-app";
       void forwardToDesktop(msg, readIpcConfig()).then((reply) => {
+        if (wantsLaunch && (!reply || reply.ok === false)) reply = launchDesktopApp();
         process.stdout.write(encodeNativeMessage(reply));
       });
     }
@@ -134,4 +154,5 @@ module.exports = {
   decodeNativeMessages,
   readIpcConfig,
   forwardToDesktop,
+  launchDesktopApp,
 };

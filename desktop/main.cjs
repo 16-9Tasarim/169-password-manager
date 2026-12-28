@@ -15,6 +15,7 @@ const nodeCrypto = require("node:crypto");
 const crypto = require("node:crypto");
 const { readManifest, newer, hasPackageFor, packageVersion, downloadAndVerify, installAndRelaunch } = require("./updater.cjs");
 const mac = require("./mac.cjs");
+const { createPasskeyProvider } = require("./passkeyProvider.cjs");
 
 
 const LIVE_URL = "https://your-firebase-project.web.app";
@@ -42,7 +43,8 @@ let bridgeVaults = [];
 // arguments, so a launch in the first minutes after sign-in counts as the silent start-up (tray only).
 const STORE_BUILD = Boolean(process.windowsStore);
 const STORE_LOGIN_START = STORE_BUILD && require("node:os").uptime() < 240;
-const START_HIDDEN = process.argv.includes("--hidden") || STORE_LOGIN_START || (mac.isMac ? mac.openedAtLogin() : Boolean(app.getLoginItemSettings && app.getLoginItemSettings().wasOpenedAsHidden));
+// v1.2.59: «--passkey» = Windows started us for a passkey request; the window opens only if the vault needs unlocking.
+const START_HIDDEN = process.argv.includes("--hidden") || process.argv.includes("--passkey") || STORE_LOGIN_START || (mac.isMac ? mac.openedAtLogin() : Boolean(app.getLoginItemSettings && app.getLoginItemSettings().wasOpenedAsHidden));
 if (mac.isMac && START_HIDDEN) app.dock.hide();
 
 if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
@@ -458,6 +460,54 @@ function executeBridgeAction(action, body = {}) {
   if (action === "wake-unlock") {
     showMainWindow({ focusUnlock: true });
     return { ok: true, unlocked: Boolean(vaultState.unlocked) };
+  }
+  if (action === "launch-app") {
+    showMainWindow({ focusUnlock: !vaultState.unlocked });
+    return { ok: true, launched: false, unlocked: Boolean(vaultState.unlocked) };
+  }
+  // v1.2.60: Sticky-like extension window — search the whole vault (names only, never secrets) …
+  if (action === "search-entries") {
+    if (!vaultState.unlocked) return { ok: true, unlocked: false, entries: [] };
+    const q = String(body.q || "").toLocaleLowerCase("tr-TR").trim().slice(0, 80);
+    if (!q) return { ok: true, unlocked: true, entries: [] };
+    const hits = bridgeEntries
+      .filter((e) => `${e.name} ${e.user} ${hostFromUrl(e.url)}`.toLocaleLowerCase("tr-TR").includes(q))
+      .slice(0, 30)
+      .map((e) => ({ id: e.id, name: e.name, user: e.user, host: hostFromUrl(e.url), hasPass: Boolean(e.pass), hasTotp: Boolean(e.totp), account: e.account }));
+    return { ok: true, unlocked: true, entries: hits };
+  }
+  // … and copy one value through the same guarded clipboard as the app (cleared again, kept out of Win+V history).
+  if (action === "copy-secret") {
+    if (!vaultState.unlocked) return { ok: false, locked: true };
+    const entry = bridgeEntries.find((e) => e.id === String(body.id || ""));
+    const field = String(body.field || "");
+    if (!entry || !["user", "pass", "totp"].includes(field)) return { ok: false, error: "not_found" };
+    let value = field === "user" ? entry.user : field === "pass" ? entry.pass : "";
+    if (field === "totp") { const gen = entry.totp ? generateTotp(entry.totp) : null; value = gen ? gen.code : ""; }
+    if (!value) return { ok: false, error: "empty" };
+    writeSecretToClipboard(clipboard, value, process.platform);
+    if (field !== "user") {
+      const seconds = Math.max(10, Math.min(600, Number(vaultState.clipboardSeconds) || 30));
+      setTimeout(() => { try { clearClipboardIfExactMatch(clipboard, value); } catch { /* ignore */ } }, seconds * 1000);
+      return { ok: true, clearsIn: seconds };
+    }
+    return { ok: true };
+  }
+  if (action === "save-note") {
+    if (!vaultState.unlocked) {
+      showMainWindow({ focusUnlock: true });
+      return { ok: false, locked: true };
+    }
+    const title = String(body.title || "").slice(0, 200).trim();
+    const text = String(body.text || "").slice(0, 20000);
+    if (!title && !text.trim()) return { ok: false, error: "empty" };
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("pm169:bridge-save-note", {
+        title, text, url: String(body.url || "").slice(0, 2000),
+        account: bridgeVaults.some((v) => v.id === String(body.account || "")) ? String(body.account) : "",
+      });
+    }
+    return { ok: true };
   }
   if (action === "entries-for-origin") {
     if (!vaultState.unlocked) return { ok: true, unlocked: false, entries: [] };
@@ -891,6 +941,12 @@ app.whenReady().then(async () => {
   startNativeIpcServer();
   startLocalBridge();
   registerChromiumHosts();
+  // v1.2.59: Windows passkey manager. Only a Store (MSIX) install has the package identity Windows needs to
+  // start the helper, so only there is 169 added to Settings > Accounts > Passkeys > Advanced options.
+  passkeyProvider.start().then((ok) => {
+    if (ok && STORE_BUILD) return passkeyProvider.register();
+    return null;
+  }).catch(() => undefined);
   // v1.2.56: an app-folder extension copy older than the one this app ships is replaced (the browser loads it on restart).
   try { refreshInstalledExtensions(); } catch { /* best effort */ }
   if (mac.isMac) mac.refreshBrowserHosts(macHostManifests());
@@ -926,6 +982,7 @@ app.on("before-quit", () => {
 app.on("window-all-closed", (event) => event.preventDefault());
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  passkeyProvider.stop();
   if (bridgeServer) {
     try { bridgeServer.close(); } catch { /* ignore */ }
     bridgeServer = null;
@@ -940,6 +997,20 @@ app.on("will-quit", () => {
     staticAppServer = null;
   }
 });
+
+// v1.2.59: Windows passkey manager.
+const passkeyProvider = createPasskeyProvider({
+  app,
+  getWindow: () => win,
+  isUnlocked: () => vaultState.unlocked,
+  showWindow: () => showMainWindow({ focusUnlock: !vaultState.unlocked }),
+  log: (msg) => console.warn(msg),
+});
+ipcMain.handle("pm169:passkey-answer", (_event, id, value) => passkeyProvider.answer(id, value && typeof value === "object" ? value : {}));
+ipcMain.handle("pm169:passkey-sync", (_event, list) => (vaultState.unlocked ? passkeyProvider.syncCredentials(list) : { ok: false }));
+ipcMain.handle("pm169:passkey-status", () => passkeyProvider.status());
+ipcMain.handle("pm169:passkey-register", () => (STORE_BUILD ? passkeyProvider.register() : { ok: false, error: "store_only" }));
+ipcMain.handle("pm169:passkey-show", () => { passkeyProvider.showForPasskey(); return true; });
 
 ipcMain.handle("pm169:active-window", () => activeWindow());
 ipcMain.handle("pm169:autotype", async (_event, payload) => autotype(payload || {}));
@@ -977,6 +1048,7 @@ ipcMain.handle("pm169:set-vault-state", (_event, next) => {
       unlocked: Boolean(next.unlocked),
       accountCount: Number(next.accountCount) || 0,
       lang: next.lang === "en" ? "en" : "tr",
+      clipboardSeconds: Number(next.clipboardSeconds) || 30,
     };
     refreshTray();
     applyWindowMode(vaultState.unlocked);

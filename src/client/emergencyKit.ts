@@ -290,7 +290,7 @@ export function buildEmergencyKitHtml(kit: EmergencyKitData, lang: "tr" | "en" =
   <div class="sheet">
     <div class="head">
       <div class="brand">169 Password Manager — ${en ? "Emergency Kit" : "Acil Durum Kiti"}</div>
-      <span class="badge">CRYPTO v2 · ZERO-KNOWLEDGE</span>
+      <span class="badge">CRYPTO v2 · ON-DEVICE ENCRYPTION</span>
     </div>
     <div class="warning">${escapeHtml(warning)}</div>
     <div class="meta-grid">
@@ -308,7 +308,7 @@ export function buildEmergencyKitHtml(kit: EmergencyKitData, lang: "tr" | "en" =
       <div class="value secret">${escapeHtml(kit.secretKey)}</div>
     </div>
     <div class="row">
-      <div class="label">${en ? "Zero-Knowledge Recovery Code" : "Sıfır-Bilgi Kurtarma Kodu"}</div>
+      <div class="label">${en ? "Recovery Code" : "Kurtarma Kodu"}</div>
       <div class="value secret">${escapeHtml(kit.recoveryCode)}</div>
     </div>
     ${kit.adminFingerprint ? `<div class="row">

@@ -2,6 +2,7 @@
 import type React from "react";
 
 import { type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
 import { api, ApiError } from "@/client/api";
 import { applyCustom, moveId, navUses, noteNavUse, readNavPrefs, resetNavPrefs, saveNavPrefs, weeklySmartOrder } from "@/client/navOrder";
@@ -114,6 +115,8 @@ const MANAGE_NAV: NavItem[] = [
 const VAULT_VIEWS = new Set([...VAULT_NAV.map((item) => item.id).filter((id) => id !== "memo" && id !== "calendar" && id !== "documents"), "vault"]);
 const KINDS: Kind[] = ["web", "app", "identity", "card", "bank", "memo", "bookmark", "passkey"];
 const MOBILE_NAV = ["all", "quick", "security", "settings"] as const;
+// v1.2.61: phones have no sidebar, so «Diğer» lists every other section. Browser extensions and the platform list are for computers.
+const MOBILE_MORE_HIDDEN = ["security", "extensions", "eco"];
 
 export function VaultApp() {
   return (
@@ -848,7 +851,7 @@ function Shell() {
             </button>
           );
         })}
-        <button className="navbtn" onClick={() => v.setView("import")}><Download />{v.t("nav.more")}</button>
+        <MobileMore />
       </nav>
       {authOpen && !v.onboarding && <AuthModal onClose={() => setAuthOpen(false)} />}
       {unlockFor && <UnlockModal email={unlockFor} onClose={() => setUnlockFor(null)} />}
@@ -868,6 +871,7 @@ function Shell() {
       <EditDeepLink />
       <PublicSession />
       {palette && <QuickLaunch mode={palette.mode} fromGlobal={palette.global} onClose={() => setPalette(null)} />}
+      <PasskeyPicker />
       {vkOpen && <VirtualKeyboard onClose={() => setVkOpen(false)} onType={() => undefined} />}
       {v.toast && <Toast text={v.toast.text} error={v.toast.tone === "error"} />}
       {v.busy && <Toast text={v.busy} sticky />}
@@ -1110,6 +1114,54 @@ function SmartNavGroup({ id, label, all, mainIds, pinnedEnd = [], hideEmpty = fa
     <NavGroup id={id} label={label} items={main.map((x) => byId.get(x)!).filter(Boolean)} more={more.map((x) => byId.get(x)!).filter(Boolean)}
       onEdit={startEdit} customized={Boolean(prefs)} onItemClick={(x) => { if (byUse) noteNavUse(x); }}
       pressHandlers={{ onPointerDown: pressStart, onPointerUp: pressEnd, onPointerLeave: pressEnd, onPointerCancel: pressEnd, onClickCapture: (e: ReactMouseEvent) => { if (swallowClick.current) { swallowClick.current = false; e.preventDefault(); e.stopPropagation(); } } }} />
+  );
+}
+
+function MobileMore() {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open]);
+  const groups = [
+    { id: "types", label: en ? "Records" : "Kayıtlar", items: VAULT_NAV.slice(2) },
+    { id: "tools", label: v.t("nav.tools"), items: TOOL_NAV.filter((n) => !TOOL_HIDDEN.includes(n.id) && !MOBILE_MORE_HIDDEN.includes(n.id)) },
+  ];
+  const here = groups.some((g) => g.items.some((item) => item.id === v.view));
+  const title = v.t("nav.more");
+  return (
+    <>
+      <button type="button" className={`navbtn ${here ? "active" : ""}`} data-testid="mobile-more" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><MoreHorizontal />{title}</button>
+      {open && createPortal(
+        <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+          <div className="modal more-sheet" role="dialog" aria-modal="true" aria-label={title} data-testid="mobile-more-sheet">
+            <div className="more-head">
+              <h2>{title}</h2>
+              <button type="button" className="iconbtn" aria-label={en ? "Close" : "Kapat"} onClick={() => setOpen(false)}><X /></button>
+            </div>
+            {groups.map((g) => (
+              <div key={g.id}>
+                <div className="more-label">{g.label}</div>
+                <div className="more-grid">
+                  {g.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button type="button" key={item.id} className={`more-item ${v.view === item.id ? "on" : ""}`} data-testid={`more-${item.id}`} onClick={() => { setOpen(false); v.setView(item.id); }}>
+                        <Icon />
+                        <span>{item.id === "memo" ? (en ? "Notes and books" : "Notlar ve kitaplar") : v.t(item.key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>, document.body)}
+    </>
   );
 }
 
@@ -1864,6 +1916,46 @@ function AuthModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+// v1.2.59: several passkeys answer one sign-in (Windows passkey manager): the user picks the account.
+type PasskeyPick = { choices: { id: string; title: string; user: string; vault: string }[]; resolve: (id: string | null) => void };
+function PasskeyPicker() {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [pick, setPick] = useState<PasskeyPick | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setPick(((e as CustomEvent).detail as PasskeyPick | null) || null);
+    window.addEventListener("pm169:passkey-pick", on);
+    return () => window.removeEventListener("pm169:passkey-pick", on);
+  }, []);
+  const close = useCallback(() => {
+    setPick((now) => { now?.resolve(null); return null; });
+  }, []);
+  if (!pick) return null;
+  return <PasskeyPickerModal pick={pick} en={en} onClose={close} onChoose={(id) => { pick.resolve(id); setPick(null); }} />;
+}
+function PasskeyPickerModal({ pick, en, onClose, onChoose }: { pick: PasskeyPick; en: boolean; onClose: () => void; onChoose: (id: string) => void }) {
+  useDismissable(onClose);
+  return (
+    <div className="modal-back key-top-back" data-testid="passkey-pick" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal stack" style={{ position: "relative", maxWidth: 440 }}>
+        <ModalCloseBtn onClose={onClose} />
+        <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0 }}><KeyRound size={20} />{en ? "Sign in with which passkey?" : "Hangi geçiş anahtarıyla giriş yapılsın?"}</h2>
+        <div className="stack" style={{ gap: 8 }}>
+          {pick.choices.map((c, i) => (
+            <button key={c.id} type="button" className={i === 0 ? "primary" : "ghost"} data-testid="passkey-pick-row" autoFocus={i === 0}
+              style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, textAlign: "left", padding: "10px 14px" }}
+              onClick={() => onChoose(c.id)}>
+              <strong>{c.user || c.title}</strong>
+              <span className="muted" style={{ fontSize: 12 }}>{c.title} · {c.vault}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" className="ghost" onClick={onClose}>{en ? "Cancel" : "Vazgeç"}</button>
+      </div>
+    </div>
+  );
+}
+
 function useDismissable(onClose: () => void) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -2326,7 +2418,7 @@ function Workspace() {
         {v.view === "generator" && <GeneratorPanel />}
         {v.view === "settings" && <SettingsView />}
         {v.view === "documents" && <DocumentsView />}
-          {v.view === "memo" && <NotesView />}
+        {v.view === "memo" && <NotesView labelFor={(k) => { const t = TEMPLATE_FIELD_LABELS[k]; return t ? (v.settings.lang === "en" ? t.en : t.tr) : fieldLabel(k, v.settings.lang === "en", "memo"); }} hidden={FIELD_HIDDEN} />}
         {v.view === "calendar" && <CalendarView />}
         {v.view === "extensions" && <ExtensionsView />}
         {v.view === "eco" && <EcoView />}
@@ -2816,8 +2908,11 @@ const FIELD_HIDDEN = new Set([
   "expiryCategory", "remindDaysBefore", "subCurrency", "docTypeName", "passwordChangedAt", "allDay", "color", "interval",
   "recurrence", "recurrenceEndType", "recurrenceUntil", "recurrenceCount", "leadTime", "eventDate", "startTime", "endTime", "pm169",
   "customFields", "idKind", "billSame",
+  // v1.2.60: books
+  "bookCover", "bookCoverOff", "bookCat", "bookStatus", "bookRating",
 ]);
 const FIELD_LABELS: Record<string, [string, string]> = {
+  bookAuthor: ["Yazar", "Author"], bookDesc: ["Açıklama", "Description"], bookYear: ["Yayın yılı", "Year"],
   accountHolder: ["Hesap sahibi", "Account holder"], accountNo: ["Hesap no", "Account no"], accountType: ["Hesap türü", "Account type"],
   address1: ["Adres", "Address"], bankName: ["Banka", "Bank"], birthDate: ["Doğum tarihi", "Birth date"], branch: ["Şube", "Branch"],
   cardExpiry: ["Son kullanma", "Expiry"], cardHolder: ["Kart sahibi", "Card holder"], cardNumber: ["Kart numarası", "Card number"],
@@ -5947,7 +6042,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.57/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.61/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

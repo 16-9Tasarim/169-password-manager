@@ -25,6 +25,7 @@ import { createVaultJob, updateVaultJobProgress, type VaultJob, type VaultJobKin
 import { dispatchDueNotifications } from "@/client/notifications";
 import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
 import { loginHost, planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
+import { createPasskeyHost, personalOpen, windowsCredentialList } from "@/ui/passkeyHost";
 import { dropPhoneCaught, phoneCaughtLogins, syncPhoneAutofill } from "@/native/phoneAutofill";
 import { hasPhoneBio, markBioAutoAsked, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
 import { biometricAvailable, confirmPlatformBiometric, enrollBiometric, verifyBiometric } from "@/native/bridge";
@@ -2805,7 +2806,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     throw new Error("office_record_personal");
   }
 
-  async function saveItem(id: string, draftIn: EntryData, existing?: OpenItem | null) {
+  // v1.2.59: «quiet» = saved by the Windows passkey manager: an open editor stays open and a failure is thrown
+  // (Windows must not tell the site a passkey exists that was never stored).
+  async function saveItem(id: string, draftIn: EntryData, existing?: OpenItem | null, quiet = false) {
     const account = findAccount(id);
     // v1.2.53: a category chosen by hand (editor, row menu) stays: the automatic tools skip it from now on.
     // A deleted category empties its records without making that an owner choice («catBy: "freed"»).
@@ -2816,6 +2819,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         ? { ...draftIn, fields: { ...draftIn.fields, catBy: "user" } }
         : draftIn;
     await refuseOfficeCopy(account, draft);
+    if (quiet && (!account || account.source !== "local" || account.locked || !account.token || !account.privateKey)) throw new Error("passkey_vault_closed");
     if (account?.source === "ekip") {
       // v1.2.5: Ekip Merkezi records have no favorite field server-side; keep stars locally on this device.
       if (existing) writeEkipStar(account.accountId, existing.id, Boolean(draft.favorite || draft.quickAccess));
@@ -2901,8 +2905,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         }
       }
       await refresh(email);
-      setEditor(null);
+      if (!quiet) setEditor(null);
     } catch (error) {
+      if (quiet) throw error;
       pushToast({ text: errorText(settings.lang, error instanceof ApiError ? error.code : "generic"), tone: "error" });
     }
   }
@@ -3216,7 +3221,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       kind: a.source === "ekip" ? "ekip" : a.user.accountKind === "office" ? "office" : "personal",
       locked: Boolean(a.locked),
     }));
-    void window.desktopBridge?.setVaultState?.({ unlocked, accountCount: accounts.length, lang: settings.lang, vaults });
+    void window.desktopBridge?.setVaultState?.({ unlocked, accountCount: accounts.length, lang: settings.lang, vaults, clipboardSeconds: settings.clipboardSeconds });
     const bridgeEntries = unlocked
       ? accounts
           .filter((a) => !a.locked)
@@ -3328,6 +3333,78 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", onShow);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", onShow); };
   }, [accounts, ready]);
+
+  // v1.2.59: Windows passkey manager — requests from desktop/passkeyProvider.cjs.
+  const saveItemRef = useRef(saveItem);
+  saveItemRef.current = saveItem;
+  const langRef = useRef(settings.lang);
+  langRef.current = settings.lang;
+  useEffect(() => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.onPasskeyOp || !bridge.passkeyAnswer) return;
+    const until = (test: () => boolean, signal: AbortSignal, ms: number) =>
+      new Promise<boolean>((resolve) => {
+        const started = Date.now();
+        const tick = () => {
+          if (test()) return resolve(true);
+          if (signal.aborted || Date.now() - started > ms) return resolve(false);
+          window.setTimeout(tick, 300);
+        };
+        tick();
+      });
+    const host = createPasskeyHost({
+      accounts: () => accountsRef.current,
+      activeId: () => activeRef.current || "",
+      lang: () => (langRef.current === "en" ? "en" : "tr"),
+      toast: (text, tone) => pushToast({ text, tone }),
+      save: (accountId, data) => saveItemRef.current(accountId, data, null, true),
+      waitForUnlock: async (signal) => {
+        void bridge.passkeyShow?.();
+        const locked = accountsRef.current.find((row) => row.source === "local" && row.locked);
+        if (locked) window.dispatchEvent(new CustomEvent("pm169:unlock", { detail: locked.accountId }));
+        return until(() => personalOpen(accountsRef.current).length > 0, signal, 150_000);
+      },
+      pick: (choices, signal) =>
+        new Promise((resolve) => {
+          void bridge.passkeyShow?.();
+          let done = false;
+          const finish = (id: string | null) => { if (!done) { done = true; resolve(id); } };
+          signal.addEventListener("abort", () => { finish(null); window.dispatchEvent(new CustomEvent("pm169:passkey-pick", { detail: null })); });
+          window.dispatchEvent(new CustomEvent("pm169:passkey-pick", { detail: { choices, resolve: finish } }));
+        }),
+    });
+    bridge.onPasskeyOp((msg) => {
+      void host.handle(msg).then((value) => bridge.passkeyAnswer?.(String(msg.id || ""), value as Record<string, unknown>));
+    });
+    bridge.onPasskeyCancel?.((msg) => host.abort(String(msg.id || "")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Windows lists the passkeys by name before it asks 169 (no keys leave the app).
+  const passkeyList = useMemo(() => JSON.stringify(windowsCredentialList(accounts)), [accounts]);
+  useEffect(() => {
+    if (!window.desktopBridge?.passkeySync || !accounts.some((row) => !row.locked)) return;
+    void window.desktopBridge.passkeySync(JSON.parse(passkeyList)).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [passkeyList]);
+
+  // v1.2.60: «Ekle → Not» in the browser extension — a secure note, into the chosen (or first open personal) vault.
+  const accountsRef2 = useRef(accounts);
+  accountsRef2.current = accounts;
+  useEffect(() => {
+    window.desktopBridge?.onBridgeSaveNote?.((payload) => {
+      const list = accountsRef2.current.filter((a) => !a.locked);
+      const target = list.find((a) => a.accountId === payload?.account) || list.find((a) => a.source !== "ekip") || list[0];
+      if (!target || !(payload?.title || payload?.text)) return;
+      const draft = emptyEntry("memo");
+      draft.name = payload.title || (settings.lang === "en" ? "Note" : "Not");
+      draft.body = payload.text || "";
+      if (payload.url) draft.url = payload.url;
+      void saveItemRef.current(target.accountId, draft, null, true)
+        .then(() => pushToast({ text: settings.lang === "en" ? "Note saved from the browser." : "Tarayıcıdan not kaydedildi.", tone: "ok" }))
+        .catch(() => pushToast({ text: settings.lang === "en" ? "The note could not be saved." : "Not kaydedilemedi.", tone: "error" }));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     window.desktopBridge?.onBridgeSaveCredential?.((payload) => {

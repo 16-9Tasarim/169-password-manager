@@ -1,0 +1,9 @@
+    <!-- v1.2.59: Windows passkey manager. COM server Windows starts for passkey requests (desktop/passkey/pm169-passkey.c).
+         The Class Id must match CLSID_PM169Passkey in pm169-passkey.c. -->
+    <com:Extension xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10" Category="windows.comServer">
+      <com:ComServer>
+        <com:ExeServer Executable="app\pm169-passkey.exe" Arguments="-PluginActivated" DisplayName="169 Password Manager">
+          <com:Class Id="07aed92d-7ba7-481f-b795-5cae0e07cb9a" DisplayName="169 Password Manager" />
+        </com:ExeServer>
+      </com:ComServer>
+    </com:Extension>

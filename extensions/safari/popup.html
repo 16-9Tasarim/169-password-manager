@@ -7,69 +7,79 @@
   </head>
   <body>
     <main>
-      <header>
-        <div>
-          <strong>169</strong>
-          <span id="subtitle">Password Manager</span>
+      <header class="top">
+        <img src="icons/icon-32.png" alt="" class="logo" id="logo" />
+        <div class="top-text">
+          <strong>169 Password Manager</strong>
+          <span id="stateLine" class="state"><i class="dot"></i><span id="stateText">…</span></span>
         </div>
-        <div class="header-actions">
-          <button id="lang" type="button">EN</button>
-          <button id="lock" type="button">Kilitle</button>
-        </div>
+        <button id="addBtn" class="icon-btn add" type="button" title="Ekle" hidden>＋ <span id="addLabel">Ekle</span></button>
       </header>
 
-      <section class="server">
-        <label for="lockTimeout" id="lockLabel">Otomatik kilit</label>
-        <select id="lockTimeout">
-          <option value="until_device_restart" selected>Bilgisayar açık olduğu sürece açık kalsın</option>
-          <option value="1">1 dakika</option>
-          <option value="5">5 dakika</option>
-          <option value="15">15 dakika</option>
-          <option value="30">30 dakika</option>
-          <option value="60">1 saat</option>
-          <option value="240">4 saat</option>
-        </select>
-        <label><input id="lockSleep" type="checkbox" /> Ekran kilitlenince kilitle</label>
+      <!-- App closed -->
+      <section id="vClosed" class="card center" hidden>
+        <div class="big-ic">⏻</div>
+        <h2 id="tClosed">Uygulama kapalı</h2>
+        <p class="muted" id="tClosedHint">Eklenti, 169 uygulaması açıkken çalışır. Şifre girmen gerekmez.</p>
+        <button id="launchBtn" class="primary" type="button">Uygulamayı aç</button>
+        <p id="launchMsg" class="muted small" hidden></p>
       </section>
 
-      <section class="server">
-        <label for="bridgeToken" id="bridgeTokenLabel">Masaüstü Eşleştirme Kodu (Pairing Token)</label>
-        <div class="row">
-          <input id="bridgeToken" type="password" spellcheck="false" placeholder="Ayarlar → Tarayıcı Eklentileri" />
-          <button id="saveBridgeToken" type="button">Kaydet</button>
+      <!-- App locked -->
+      <section id="vLocked" class="card center" hidden>
+        <div class="big-ic">🔒</div>
+        <h2 id="tLocked">Kasa kilitli</h2>
+        <p class="muted" id="tLockedHint">Uygulamada Windows Hello, Touch ID ya da ana şifrenle aç; eklenti kendiliğinden açılır.</p>
+        <button id="unlockBtn" class="primary" type="button">Kilidi aç</button>
+      </section>
+
+      <!-- App open -->
+      <section id="vOpen" hidden>
+        <div class="site">
+          <div id="siteIcon" class="site-ic">?</div>
+          <div class="site-text">
+            <span class="muted small" id="tThisSite">Bu site</span>
+            <strong id="siteHost">—</strong>
+          </div>
         </div>
-      </section>
-
-      <section class="server" hidden>
-        <label for="server" id="serverLabel">Sunucu / canlı uygulama adresi</label>
-        <div class="row">
-          <input id="server" spellcheck="false" placeholder="https://your-firebase-project.web.app" />
-          <button id="saveServer" type="button">Kaydet</button>
+        <div id="matches" class="list"></div>
+        <p id="noMatch" class="muted small empty" hidden></p>
+        <div class="search-wrap">
+          <input id="search" type="search" placeholder="Tüm kasada ara…" spellcheck="false" autocomplete="off" />
         </div>
-        <p id="serverHint" class="muted">Kasa adresi https://your-firebase-project.web.app</p>
+        <div id="results" class="list"></div>
       </section>
 
-      <section id="unlockBox">
-        <label for="email" id="emailLabel">E-posta</label>
-        <input id="email" type="email" autocomplete="username" />
-        <label for="master" id="masterLabel">Ana parola</label>
-        <input id="master" type="password" autocomplete="current-password" />
-        <label for="totp" id="totpLabel" hidden>Kimlik doğrulayıcı kodu</label>
-        <input id="totp" inputmode="numeric" hidden />
-        <button id="unlock" class="primary" type="button">Kasayı aç</button>
+      <!-- Add -->
+      <section id="vAdd" class="card" hidden>
+        <div class="tabs">
+          <button type="button" class="tab on" data-tab="login" id="tabLogin">Giriş</button>
+          <button type="button" class="tab" data-tab="note" id="tabNote">Not</button>
+        </div>
+        <form id="fLogin" class="form">
+          <label><span id="lSite">Site</span><input id="aSite" readonly /></label>
+          <label><span id="lUser">Kullanıcı adı / e-posta</span><input id="aUser" autocomplete="off" spellcheck="false" /></label>
+          <label><span id="lPass">Şifre</span>
+            <span class="pass-row"><input id="aPass" type="password" autocomplete="new-password" /><button type="button" id="genBtn" class="ghost" title="Güçlü şifre üret">⟳</button><button type="button" id="showBtn" class="ghost" title="Göster">👁</button></span>
+          </label>
+          <label><span id="lVault1">Kasa</span><select id="aVault1"></select></label>
+          <div class="row-end"><button type="button" class="ghost" data-cancel id="cancel1">Vazgeç</button><button type="submit" class="primary" id="saveLogin">Kaydet</button></div>
+        </form>
+        <form id="fNote" class="form" hidden>
+          <label><span id="lTitle">Başlık</span><input id="nTitle" maxlength="200" /></label>
+          <label><span id="lText">Not</span><textarea id="nText" rows="5" maxlength="20000"></textarea></label>
+          <label class="check"><input id="nUrl" type="checkbox" checked /> <span id="lUrl">Bu sitenin adresini ekle</span></label>
+          <label><span id="lVault2">Kasa</span><select id="aVault2"></select></label>
+          <div class="row-end"><button type="button" class="ghost" data-cancel id="cancel2">Vazgeç</button><button type="submit" class="primary" id="saveNote">Kaydet</button></div>
+        </form>
       </section>
 
-      <section id="accounts"></section>
-      <section id="tabInfo" class="muted"></section>
-      <section id="warn" class="warn" hidden></section>
-      <section id="capture" class="capture" hidden></section>
-      <section id="matches"></section>
+      <p id="toast" class="toast" hidden></p>
 
       <footer>
-        <button id="openApp" type="button">Web uygulamasını aç</button>
-        <button id="refresh" type="button">Yenile</button>
+        <button id="openApp" type="button" class="link">Uygulamayı göster</button>
+        <button id="advanced" type="button" class="link muted">Gelişmiş</button>
       </footer>
-      <p id="status" class="muted"></p>
     </main>
     <script src="popup.js"></script>
   </body>

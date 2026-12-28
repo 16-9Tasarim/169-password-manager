@@ -58,7 +58,7 @@ export function NoteComposer({ draft, setDraft, en, docKey, onError }: Props) {
         docKey={docKey}
         html={html}
         en={en}
-        placeholder={en ? "Write here — paste screenshots with Ctrl+V" : "Buraya yaz — ekran görüntülerini Ctrl+V ile yapıştır"}
+        placeholder={en ? "Write here — paste or drop pictures right into the text" : "Buraya yaz — görselleri metnin içine yapıştır ya da sürükle bırak"}
         onChange={(nextHtml, text) => { const cur = latest.current; setDraft({ ...cur, body: text, fields: { ...cur.fields, noteHtml: nextHtml } }); }}
       />
       <div className="note-composer-imgs">

@@ -18,6 +18,7 @@ files:
   - desktop/pinAttempts.cjs
   - desktop/mac.cjs
   - desktop/native-host.cjs
+  - desktop/passkeyProvider.cjs
   - desktop/autofill/**/*
   - desktop/build/icon.png
   - desktop/build/tray-locked.png
@@ -54,6 +55,10 @@ extraResources:
 
 win:
   icon: desktop/build/icon.png
+  # v1.2.59: Windows passkey manager helper (scripts/build-passkey-helper.mjs), next to the app exe.
+  extraFiles:
+    - from: desktop/dist-native/win-${arch}/pm169-passkey.exe
+      to: pm169-passkey.exe
   target:
     - target: appx
       arch: [x64, arm64]
@@ -78,6 +83,8 @@ appx:
     - en-US
   backgroundColor: "#121418"
   showNameOnTiles: true
+  # v1.2.59: registers pm169-passkey.exe as the COM server Windows calls for passkeys.
+  customExtensionsPath: desktop/appx-passkey-extension.xml
   capabilities:
     - internetClient
     - privateNetworkClientServer

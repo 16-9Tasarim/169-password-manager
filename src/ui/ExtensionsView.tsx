@@ -141,7 +141,9 @@ export function ExtensionsView() {
         return;
       }
       if (result?.ok && result.signed) {
-        v.setToast({ text: en ? "Firefox opened: press «Add» to install the 169 add-on." : "Firefox açıldı: 169 eklentisi için «Ekle»ye bas.", tone: "ok" });
+        if (browser.family === "firefox") v.setToast({ text: en ? "Firefox opened: press «Add» to install the 169 add-on." : "Firefox açıldı: 169 eklentisi için «Ekle»ye bas.", tone: "ok" });
+        else if (browser.id === "edge") v.setToast({ text: en ? "Edge opened the store page: allow «extensions from other stores», then press «Get» / «Add to Chrome»." : "Edge mağaza sayfasını açtı: «Diğer mağazalardan uzantılara izin ver»e, sonra «Chrome'a ekle»ye bas.", tone: "ok" });
+        else v.setToast({ text: en ? `${browser.name} opened the store page: press «Add to Chrome».` : `${browser.name} mağaza sayfasını açtı: «Chrome'a ekle»ye bas, bitti.`, tone: "ok" });
         return;
       }
     }
@@ -154,12 +156,55 @@ export function ExtensionsView() {
       window.location.href = "/downloads/169-firefox-extension.xpi";
       return;
     }
-    const file = "169-chromium-extension.zip";
-    const a = document.createElement("a");
-    a.href = `/downloads/${file}`;
-    a.download = file;
-    a.click();
+    // v1.2.60: the Chrome Web Store copy is public — Chromium browsers install from there (no zip, no developer mode).
+    window.open("https://chromewebstore.google.com/detail/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "_blank", "noopener,noreferrer");
   }
+
+  const browsersGrid = (
+      <div className="eco-grid">
+        {browsers.map((browser) => (
+          <article key={browser.id} className="eco-card" data-testid={`eco-${browser.id}`}>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+              <strong>{browser.name}</strong>
+              <button type="button" className="iconbtn small" data-testid="store-link-edit" title={en ? "Store page link" : "Mağaza sayfası bağlantısı"} aria-label={en ? "Store page link" : "Mağaza sayfası bağlantısı"} onClick={() => setEditing({ id: browser.id, value: links[browser.id] || "" })}><Pencil size={13} /></button>
+            </div>
+            <p className="muted">{links[browser.id] ? (en ? "Published in the store" : "Mağazada yayında") : browser.installed ? v.t("ext.ready") : v.t("ext.missing")}</p>
+            {browser.extRefreshed ? (
+              <p className="ext-ver warn" data-testid={`ext-refreshed-${browser.id}`}>
+                {en
+                  ? `Extension updated (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Close and reopen ${browser.name} to load it.`
+                  : `Eklenti güncellendi (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Yeni sürüm için tarayıcıyı kapatıp aç.`}
+              </p>
+            ) : browser.extOutdated ? (
+              <p className="ext-ver warn" data-testid={`ext-outdated-${browser.id}`}>
+                {en ? `Extension is out of date (${browser.extInstalled}). Press «Install» to update it.` : `Eklenti eski (${browser.extInstalled}). Güncellemek için «Kur»a bas.`}
+              </p>
+            ) : browser.extInstalled ? (
+              <p className="ext-ver ok">{en ? `Extension ${browser.extInstalled} · up to date` : `Eklenti ${browser.extInstalled} · güncel`}</p>
+            ) : null}
+            {editing?.id === browser.id && (
+              <div className="store-edit">
+                <input autoFocus data-testid="store-link-input" value={editing.value} placeholder="https://microsoftedge.microsoft.com/addons/…" onChange={(e) => setEditing({ id: browser.id, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") saveLink(browser.id, editing.value); if (e.key === "Escape") setEditing(null); }} />
+                <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+                  <button type="button" className="ghost small" onClick={() => setEditing(null)}>{en ? "Cancel" : "Vazgeç"}</button>
+                  <button type="button" className="primary small" data-testid="store-link-save" onClick={() => saveLink(browser.id, editing.value)}>{en ? "Save" : "Kaydet"}</button>
+                </div>
+              </div>
+            )}
+            {links[browser.id] ? (
+              <>
+                <a className="button primary" data-testid="store-open" href={links[browser.id]} target="_blank" rel="noopener noreferrer"><Store size={14} /> {en ? "Open store page" : "Mağaza sayfasını aç"} <ExternalLink size={12} /></a>
+                <button className="ghost small" disabled={!browser.installed} onClick={() => void install(browser)}>{en ? "Install manually" : "Elle kur"}</button>
+              </>
+            ) : (
+              <button className="primary" disabled={!browser.installed} onClick={() => void install(browser)}>
+                {desktop ? v.t("ext.install") : <><Download size={14} /> {v.t("ext.download")}</>}
+              </button>
+            )}
+          </article>
+        ))}
+      </div>
+  );
 
   return (
     <div className="stack">
@@ -167,8 +212,13 @@ export function ExtensionsView() {
         <Puzzle size={20} />
         <h2 style={{ margin: 0 }}>{v.t("nav.extensions")}</h2>
       </div>
-      <p className="muted">{en ? "Connect your browser extensions via Native Messaging or 6-digit paired encryption." : "Tarayıcı eklentilerini Native Messaging veya 6 haneli şifreli eşleştirme ile bağla."}</p>
+      <p className="muted ext-intro" data-testid="ext-intro">{en
+        ? "Install the extension with one click. It works while this app is open — no password or pairing code in the browser. Closed app = sleeping extension, just like Sticky Password."
+        : "Eklentiyi tek tıkla kur. Bu uygulama açıkken eklenti de açık olur; tarayıcıda şifre ya da eşleştirme kodu gerekmez. Uygulama kapalıysa eklenti de uyur (Sticky Password gibi)."}</p>
+      {browsersGrid}
 
+      <details className="card ext-advanced" data-testid="ext-advanced">
+        <summary>{en ? "Advanced: connection details and the old pairing code" : "Gelişmiş: bağlantı ayrıntıları ve eski eşleştirme kodu"}</summary>
       {/* Native Messaging Status Card */}
       <section className="card stack" data-testid="native-messaging-card" style={{ padding: 14, border: "1px solid rgba(110,231,183,0.3)" }}>
         <div className="row" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -236,49 +286,7 @@ export function ExtensionsView() {
         </div>
       </section>
 
-      <div className="eco-grid">
-        {browsers.map((browser) => (
-          <article key={browser.id} className="eco-card" data-testid={`eco-${browser.id}`}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-              <strong>{browser.name}</strong>
-              <button type="button" className="iconbtn small" data-testid="store-link-edit" title={en ? "Store page link" : "Mağaza sayfası bağlantısı"} aria-label={en ? "Store page link" : "Mağaza sayfası bağlantısı"} onClick={() => setEditing({ id: browser.id, value: links[browser.id] || "" })}><Pencil size={13} /></button>
-            </div>
-            <p className="muted">{links[browser.id] ? (en ? "Published in the store" : "Mağazada yayında") : browser.installed ? v.t("ext.ready") : v.t("ext.missing")}</p>
-            {browser.extRefreshed ? (
-              <p className="ext-ver warn" data-testid={`ext-refreshed-${browser.id}`}>
-                {en
-                  ? `Extension updated (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Close and reopen ${browser.name} to load it.`
-                  : `Eklenti güncellendi (${browser.extRefreshed.from} → ${browser.extRefreshed.to}). Yeni sürüm için tarayıcıyı kapatıp aç.`}
-              </p>
-            ) : browser.extOutdated ? (
-              <p className="ext-ver warn" data-testid={`ext-outdated-${browser.id}`}>
-                {en ? `Extension is out of date (${browser.extInstalled}). Press «Install» to update it.` : `Eklenti eski (${browser.extInstalled}). Güncellemek için «Kur»a bas.`}
-              </p>
-            ) : browser.extInstalled ? (
-              <p className="ext-ver ok">{en ? `Extension ${browser.extInstalled} · up to date` : `Eklenti ${browser.extInstalled} · güncel`}</p>
-            ) : null}
-            {editing?.id === browser.id && (
-              <div className="store-edit">
-                <input autoFocus data-testid="store-link-input" value={editing.value} placeholder="https://microsoftedge.microsoft.com/addons/…" onChange={(e) => setEditing({ id: browser.id, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") saveLink(browser.id, editing.value); if (e.key === "Escape") setEditing(null); }} />
-                <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
-                  <button type="button" className="ghost small" onClick={() => setEditing(null)}>{en ? "Cancel" : "Vazgeç"}</button>
-                  <button type="button" className="primary small" data-testid="store-link-save" onClick={() => saveLink(browser.id, editing.value)}>{en ? "Save" : "Kaydet"}</button>
-                </div>
-              </div>
-            )}
-            {links[browser.id] ? (
-              <>
-                <a className="button primary" data-testid="store-open" href={links[browser.id]} target="_blank" rel="noopener noreferrer"><Store size={14} /> {en ? "Open store page" : "Mağaza sayfasını aç"} <ExternalLink size={12} /></a>
-                <button className="ghost small" disabled={!browser.installed} onClick={() => void install(browser)}>{en ? "Install manually" : "Elle kur"}</button>
-              </>
-            ) : (
-              <button className="primary" disabled={!browser.installed} onClick={() => void install(browser)}>
-                {desktop ? v.t("ext.install") : <><Download size={14} /> {v.t("ext.download")}</>}
-              </button>
-            )}
-          </article>
-        ))}
-      </div>
+      </details>
       <ol className="stack">
         <li>{v.t("ext.step1")}</li>
         <li>{v.t("ext.step2")}</li>

@@ -36,7 +36,9 @@ export type EntryData = {
   tieWeb: TieWeb;
   defaultBrowser: string;
   formMap: { login: string; password: string; value: string; signIn: string; button: string };
-  passkey: { credentialId: string; rpId: string; userHandle: string; createdAt: string };
+  // v1.2.59: privateKey (PKCS#8 base64) only for passkeys 169 created itself (Windows passkey manager); it stays
+  // inside the encrypted record. Older passkey records are notes and keep only the first four fields.
+  passkey: { credentialId: string; rpId: string; userHandle: string; createdAt: string; userName?: string; displayName?: string; rpName?: string; privateKey?: string; signCount?: number };
   tieApp: TieApp;
   appBindings: {
     winExe: string;

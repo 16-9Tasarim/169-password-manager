@@ -1,417 +1,239 @@
+// v1.2.60: Sticky-like extension window. No sign-in, no pairing code: it works while the 169 app is open and
+// shows the open site's logins straight from the app. Closed app → «Uygulamayı aç», locked → «Kilidi aç».
+// The old standalone window (own sign-in) is still reachable under «Gelişmiş».
 const ext = globalThis.chrome;
-
-const I18N = {
-  tr: {
-    lock: "Kilitle",
-    server: "Sunucu / canlı uygulama adresi",
-    save: "Kaydet",
-    hint: "Kasa adresi https://your-firebase-project.web.app",
-    email: "E-posta",
-    master: "Ana parola",
-    totp: "Kimlik doğrulayıcı kodu",
-    unlock: "Kasayı aç",
-    open: "Web uygulamasını aç",
-    refresh: "Yenile",
-    fill: "Doldur",
-    copyTotp: "TOTP kopyala",
-    force: "Yine de doldur",
-    saveLogin: "Bu girişi kaydet",
-    dismiss: "Yoksay",
-    remove: "Kaldır",
-    locked: "Kilitli",
-    unlocked: "Açık",
-    noMatch: "Bu alan adı için eşleşen kayıt yok.",
-    noForm: "Bu sekmede doldurulacak giriş formu yok.",
-    filled: "Dolduruldu. Form otomatik gönderilmedi.",
-    copied: "TOTP panoya kopyalandı.",
-    savedServer: "Sunucu kaydedildi.",
-    savedLogin: "Giriş kasaya kaydedildi.",
-    working: "Anahtar türetiliyor — bu kasıtlı olarak yavaştır.",
-    http: "Bu sayfa veya form HTTP kullanıyor. Doldurmadan önce kontrol edin.",
-    cross: "Form başka bir alan adına gidiyor. Doldurmadan önce kontrol edin.",
-    both: "Form HTTP kullanıyor ve başka bir alan adına gidiyor.",
-    capture: "Yeni giriş yakalandı",
-    chooseVault: "Kaydedilecek kasa",
-    host: "Sekme",
-    needTotp: "Bu kasa için kimlik doğrulayıcı kodu gerekli.",
-    badServer: "Adres https olmalı. Yalnızca localhost için http kullanılabilir.",
-    unreachable: "Sunucuya ulaşılamadı.",
-    credentials: "E-posta veya ana parola hatalı.",
-    generic: "İşlem tamamlanamadı.",
-  },
-  en: {
-    lock: "Lock",
-    server: "Server / live app URL",
-    save: "Save",
-    hint: "Vault address: https://your-firebase-project.web.app",
-    email: "Email",
-    master: "Master password",
-    totp: "Authenticator code",
-    unlock: "Unlock vault",
-    open: "Open web app",
-    refresh: "Refresh",
-    fill: "Fill",
-    copyTotp: "Copy TOTP",
-    force: "Fill anyway",
-    saveLogin: "Save this login",
-    dismiss: "Dismiss",
-    remove: "Remove",
-    locked: "Locked",
-    unlocked: "Unlocked",
-    noMatch: "No vault items match this domain.",
-    noForm: "This tab has no login form to fill.",
-    filled: "Filled. The form was not submitted.",
-    copied: "TOTP copied to the clipboard.",
-    savedServer: "Server saved.",
-    savedLogin: "Login saved to the vault.",
-    working: "Deriving the key — this is intentionally slow.",
-    http: "This page or form uses HTTP. Check it before filling.",
-    cross: "The form posts to a different domain. Check it before filling.",
-    both: "The form uses HTTP and posts to a different domain.",
-    capture: "New login captured",
-    chooseVault: "Vault to save into",
-    host: "Tab",
-    needTotp: "This vault needs an authenticator code.",
-    badServer: "The URL must be https. http is allowed only for localhost.",
-    unreachable: "Could not reach the server.",
-    credentials: "Email or master password is incorrect.",
-    generic: "The action could not be completed.",
-  },
-};
-
-const COLORS = {
-  emerald: "#3dbe8c",
-  cyan: "#4eb6c8",
-  amber: "#d7a15a",
-  teal: "#3aa89a",
-  rose: "#d27a6a",
-  lime: "#9cbf4a",
-  orange: "#d4894a",
-  steel: "#8aa0b2",
-};
-
+const $ = (id) => document.getElementById(id);
 let lang = "tr";
 let state = null;
-let pendingForce = null;
+let pollTimer = null;
+let searchTimer = null;
+let addOpen = false;
 
-function t(key) {
-  return (I18N[lang] && I18N[lang][key]) || I18N.tr[key] || key;
+const T = {
+  tr: {
+    closed: "Uygulama kapalı", locked: "Kilitli", open: "Açık", checking: "Bakılıyor…",
+    closedTitle: "Uygulama kapalı", closedHint: "Eklenti, 169 uygulaması açıkken çalışır. Şifre girmen gerekmez.",
+    launch: "Uygulamayı aç", openByHand: "169'u bir kez elle aç (Windows: Başlat menüsü, Mac: Uygulamalar klasörü); uygulamayı güncellersen bu düğme de çalışır.", launching: "Açılıyor…", notInstalled: "169 bu bilgisayarda bulunamadı. Uygulamayı kurup bir kez açman yeterli.",
+    lockedTitle: "Kasa kilitli", lockedHint: "Uygulamada Windows Hello, Touch ID ya da ana şifrenle aç; eklenti kendiliğinden açılır.", unlock: "Kilidi aç",
+    thisSite: "Bu site", noSite: "Bir web sitesinde değilsin", noMatch: "Bu site için kayıtlı giriş yok. «Ekle» ile ekleyebilirsin.",
+    search: "Tüm kasada ara…", fill: "Doldur", user: "Kullanıcı adı", pass: "Şifre", code: "Kod",
+    copiedUser: "Kullanıcı adı kopyalandı.", copiedPass: (s) => `Şifre kopyalandı — ${s} sn sonra panodan silinir.`, copiedCode: (s) => `Kod kopyalandı — ${s} sn sonra silinir.`,
+    filled: "Dolduruldu.", fillFail: "Bu sayfada giriş alanı bulunamadı.", oldApp: "Bunun için 169 uygulamasını güncelle.", failed: "İşlem yapılamadı.",
+    add: "Ekle", login: "Giriş", note: "Not", site: "Site", userLbl: "Kullanıcı adı / e-posta", passLbl: "Şifre", vault: "Kasa", lockedVault: "kilitli",
+    title: "Başlık", text: "Not", withUrl: "Bu sitenin adresini ekle", cancel: "Vazgeç", save: "Kaydet", gen: "Güçlü şifre üret", show: "Göster",
+    savedLogin: "Giriş kasana kaydedildi.", savedNote: "Not kasana kaydedildi.", needPass: "Şifre boş olamaz.", needNote: "Başlık ya da not yaz.",
+    showApp: "Uygulamayı göster", advanced: "Gelişmiş", noResult: "Sonuç yok.",
+  },
+  en: {
+    closed: "App closed", locked: "Locked", open: "Open", checking: "Checking…",
+    closedTitle: "The app is closed", closedHint: "The extension works while the 169 app is open. No password needed here.",
+    launch: "Open the app", openByHand: "Open 169 from the Start menu / Applications once; update it so this button works next time.", launching: "Opening…", notInstalled: "169 was not found on this computer. Install it and open it once.",
+    lockedTitle: "Vault locked", lockedHint: "Unlock in the app with Windows Hello, Touch ID or your master password; the extension follows.", unlock: "Unlock",
+    thisSite: "This site", noSite: "You are not on a website", noMatch: "No saved login for this site. Use «Add».",
+    search: "Search the whole vault…", fill: "Fill", user: "Username", pass: "Password", code: "Code",
+    copiedUser: "Username copied.", copiedPass: (s) => `Password copied — cleared in ${s} s.`, copiedCode: (s) => `Code copied — cleared in ${s} s.`,
+    filled: "Filled.", fillFail: "No sign-in field on this page.", oldApp: "Update the 169 app for this.", failed: "Could not do that.",
+    add: "Add", login: "Login", note: "Note", site: "Site", userLbl: "Username / email", passLbl: "Password", vault: "Vault", lockedVault: "locked",
+    title: "Title", text: "Note", withUrl: "Add this site's address", cancel: "Cancel", save: "Save", gen: "Generate a strong password", show: "Show",
+    savedLogin: "Login saved to your vault.", savedNote: "Note saved to your vault.", needPass: "Password can not be empty.", needNote: "Write a title or a note.",
+    showApp: "Show the app", advanced: "Advanced", noResult: "No results.",
+  },
+};
+const t = (k, ...a) => { const v = (T[lang] || T.tr)[k]; return typeof v === "function" ? v(...a) : v; };
+
+function send(message) {
+  return new Promise((resolve) => {
+    try { ext.runtime.sendMessage(message, (r) => resolve(ext.runtime.lastError ? null : r)); } catch { resolve(null); }
+  });
 }
 
-function $(id) {
-  return document.getElementById(id);
+let toastTimer = null;
+function toast(text, err = false) {
+  const el = $("toast");
+  el.textContent = text;
+  el.className = err ? "toast err" : "toast";
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
 }
 
-function setStatus(text) {
-  $("status").textContent = text || "";
-}
-
-function errorText(code) {
-  if (code === "invalid_server") return t("badServer");
-  if (code === "server_unreachable" || code === "Failed to fetch" || code === "request_failed") return t("unreachable");
-  if (code === "invalid_credentials") return t("credentials");
-  if (code === "totp_required") return t("needTotp");
-  return t("generic");
-}
-
-async function send(message) {
-  const result = await ext.runtime.sendMessage(message);
-  if (!result || result.ok === false) {
-    const error = new Error((result && result.error) || "failed");
-    error.code = result && result.error;
-    throw error;
-  }
-  return result;
-}
-
-function applyLang() {
+function applyTexts() {
   document.documentElement.lang = lang;
-  $("lang").textContent = lang === "tr" ? "EN" : "TR";
-  $("lock").textContent = t("lock");
-  $("serverLabel").textContent = t("server");
-  $("saveServer").textContent = t("save");
-  $("serverHint").textContent = t("hint");
-  $("emailLabel").textContent = t("email");
-  $("masterLabel").textContent = t("master");
-  $("totpLabel").textContent = t("totp");
-  $("unlock").textContent = t("unlock");
-  $("openApp").textContent = t("open");
-  $("refresh").textContent = t("refresh");
+  const set = (id, key) => { const el = $(id); if (el) el.textContent = t(key); };
+  set("tClosed", "closedTitle"); set("tClosedHint", "closedHint"); set("launchBtn", "launch");
+  set("tLocked", "lockedTitle"); set("tLockedHint", "lockedHint"); set("unlockBtn", "unlock");
+  set("tThisSite", "thisSite"); set("addLabel", "add"); set("tabLogin", "login"); set("tabNote", "note");
+  set("lSite", "site"); set("lUser", "userLbl"); set("lPass", "passLbl"); set("lVault1", "vault"); set("lVault2", "vault");
+  set("lTitle", "title"); set("lText", "text"); set("lUrl", "withUrl"); set("cancel1", "cancel"); set("cancel2", "cancel");
+  set("saveLogin", "save"); set("saveNote", "save"); set("openApp", "showApp"); set("advanced", "advanced");
+  $("search").placeholder = t("search");
+  $("genBtn").title = t("gen"); $("showBtn").title = t("show"); $("addBtn").title = t("add");
 }
 
-function renderAccounts() {
-  const box = $("accounts");
-  box.innerHTML = "";
-  for (const account of state.accounts || []) {
-    const row = document.createElement("div");
-    row.className = "account";
-    const left = document.createElement("div");
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    badge.style.color = COLORS[account.color] || COLORS.emerald;
-    badge.textContent = account.label || account.email;
-    const meta = document.createElement("div");
-    meta.className = "muted";
-    meta.textContent = `${account.email} · ${account.locked ? t("locked") : t("unlocked")}`;
-    left.append(badge, meta);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = t("remove");
-    remove.addEventListener("click", () => run(() => send({ type: "removeAccount", email: account.email })));
-    row.append(left, remove);
-    box.append(row);
-  }
+function mk(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
 }
 
-function renderWarn() {
-  const warn = $("warn");
-  const risk = state.tab && state.tab.risk;
-  if (!risk) {
-    warn.hidden = true;
-    warn.textContent = "";
-    return;
+function entryRow(e, canFill) {
+  const row = mk("div", "entry");
+  const txt = mk("div", "entry-text");
+  txt.append(mk("b", "", e.name || e.host || "—"), mk("span", "", e.user || e.host || ""));
+  const acts = mk("div", "entry-actions");
+  if (canFill && e.hasPass) {
+    const b = mk("button", "mini fill", t("fill"));
+    b.type = "button";
+    b.addEventListener("click", () => fill(e.id));
+    acts.append(b);
   }
-  warn.hidden = false;
-  warn.textContent = t(risk === "both" ? "both" : risk === "cross" ? "cross" : "http");
+  if (e.user) acts.append(copyBtn(e.id, "user", "👤", t("user")));
+  if (e.hasPass !== false) acts.append(copyBtn(e.id, "pass", "🔑", t("pass")));
+  if (e.hasTotp) acts.append(copyBtn(e.id, "totp", "⏱", t("code")));
+  row.append(txt, acts);
+  return row;
 }
 
-function renderCapture() {
-  const box = $("capture");
-  box.innerHTML = "";
-  if (!state.capture || !state.unlockedCount) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
-  const title = document.createElement("strong");
-  title.textContent = t("capture");
-  const detail = document.createElement("div");
-  detail.className = "muted";
-  detail.textContent = `${state.capture.host || ""} · ${state.capture.username || ""}`;
-  const select = document.createElement("select");
-  for (const account of state.accounts.filter((row) => !row.locked)) {
-    const option = document.createElement("option");
-    option.value = account.email;
-    option.textContent = `${account.label} · ${account.email}`;
-    select.append(option);
-  }
-  const actions = document.createElement("div");
-  actions.className = "match-actions";
-  const save = document.createElement("button");
-  save.className = "primary";
-  save.type = "button";
-  save.textContent = t("saveLogin");
-  save.addEventListener("click", () =>
-    run(async () => {
-      await send({ type: "saveCapture", email: select.value });
-      setStatus(t("savedLogin"));
-    }),
-  );
-  const dismiss = document.createElement("button");
-  dismiss.type = "button";
-  dismiss.textContent = t("dismiss");
-  dismiss.addEventListener("click", () => run(() => send({ type: "dismissCapture" })));
-  actions.append(save, dismiss);
-  box.append(title, detail, select, actions);
-}
-
-function renderMatches() {
-  const box = $("matches");
-  box.innerHTML = "";
-  $("tabInfo").textContent = state.tab && state.tab.host ? `${t("host")}: ${state.tab.host}` : "";
-  if (!state.unlockedCount) return;
-  if (!state.tab || !state.tab.fillable) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = t("noForm");
-    box.append(empty);
-  }
-  if (!state.matches.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = t("noMatch");
-    box.append(empty);
-    return;
-  }
-  for (const match of state.matches) {
-    const card = document.createElement("div");
-    card.className = "match";
-    const title = document.createElement("div");
-    title.className = "match-title";
-    const name = document.createElement("strong");
-    name.textContent = match.name || match.username;
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    badge.style.color = COLORS[match.color] || COLORS.emerald;
-    badge.textContent = match.label || match.email;
-    title.append(name, badge);
-    const user = document.createElement("div");
-    user.className = "muted";
-    user.textContent = match.username || match.email;
-    const actions = document.createElement("div");
-    actions.className = "match-actions";
-    const fill = document.createElement("button");
-    fill.className = "primary";
-    fill.type = "button";
-    fill.textContent = pendingForce && pendingForce.itemId === match.itemId ? t("force") : t("fill");
-    fill.addEventListener("click", () => fillMatch(match, Boolean(pendingForce && pendingForce.itemId === match.itemId && pendingForce.loginId === match.loginId)));
-    actions.append(fill);
-    if (match.hasTotp) {
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.textContent = t("copyTotp");
-      copy.addEventListener("click", () =>
-        run(async () => {
-          const result = await send({ type: "totp", email: match.email, itemId: match.itemId, loginId: match.loginId });
-          await navigator.clipboard.writeText(result.totp.code);
-          setStatus(`${t("copied")} ${result.totp.code} · ${result.totp.remain}s`);
-        }),
-      );
-      actions.append(copy);
-    }
-    card.append(title, user, actions);
-    box.append(card);
-  }
-}
-
-function render(next) {
-  state = next;
-  lang = next.lang === "en" ? "en" : "tr";
-  applyLang();
-  if (document.activeElement !== $("server")) $("server").value = next.serverUrl || "";
-  renderAccounts();
-  renderWarn();
-  renderCapture();
-  renderMatches();
-}
-
-async function run(fn) {
-  try {
-    const result = await fn();
-    if (result && result.state) render(result.state);
-    return result;
-  } catch (error) {
-    if (error.code === "totp_required") {
-      $("totpLabel").hidden = false;
-      $("totp").hidden = false;
-    }
-    setStatus(errorText(error.code || error.message));
-    return null;
-  }
-}
-
-async function fillMatch(match, force) {
-  await run(async () => {
-    let result = await send({
-      type: "fill",
-      email: match.email,
-      itemId: match.itemId,
-      loginId: match.loginId,
-      force,
-    });
-    if (result && result.error === "biometric_required") {
-      const approved = await send({ type: "confirmBiometric" });
-      if (!approved || !approved.ok) {
-        setStatus(t("generic"));
-        return approved;
-      }
-      result = await send({
-        type: "fill",
-        email: match.email,
-        itemId: match.itemId,
-        loginId: match.loginId,
-        force,
-        bioOk: true,
-      });
-    }
-    if (result.result && result.result.risk && !result.result.ok) {
-      pendingForce = { itemId: match.itemId, loginId: match.loginId };
-      setStatus(t(result.result.risk === "both" ? "both" : result.result.risk === "cross" ? "cross" : "http"));
-      render(result.state);
-      return result;
-    }
-    pendingForce = null;
-    setStatus(result.result && result.result.ok ? t("filled") : t("noForm"));
-    return result;
+function copyBtn(id, field, icon, title) {
+  const b = mk("button", "mini", icon);
+  b.type = "button";
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.addEventListener("click", async () => {
+    const r = await send({ type: "desktopCopy", id, field });
+    if (!r || !r.ok) { toast(r && r.error === "old_app" ? t("oldApp") : t("failed"), true); return; }
+    toast(field === "user" ? t("copiedUser") : field === "pass" ? t("copiedPass", r.clearsIn || 30) : t("copiedCode", r.clearsIn || 30));
   });
+  return b;
 }
 
-$("saveServer").addEventListener("click", () =>
-  run(async () => {
-    setStatus(t("working"));
-    const result = await send({ type: "setServer", serverUrl: $("server").value });
-    setStatus(t("savedServer"));
-    return result;
-  }),
-);
-
-$("unlock").addEventListener("click", () =>
-  run(async () => {
-    setStatus(t("working"));
-    $("unlock").disabled = true;
-    try {
-      const result = await send({
-        type: "unlock",
-        email: $("email").value,
-        password: $("master").value,
-        totp: $("totp").value,
-      });
-      $("master").value = "";
-      $("totp").value = "";
-      setStatus("");
-      return result;
-    } finally {
-      $("unlock").disabled = false;
-    }
-  }),
-);
-
-$("lock").addEventListener("click", () => run(() => send({ type: "lockAll" })));
-$("refresh").addEventListener("click", () => run(() => send({ type: "refresh" })));
-$("openApp").addEventListener("click", () => run(() => send({ type: "openApp" })));
-$("lang").addEventListener("click", () => run(() => send({ type: "setLang", lang: lang === "tr" ? "en" : "tr" })));
-
-async function loadLockPrefs() {
-  const result = await send({ type: "getLockPrefs" });
-  const prefs = result.prefs || { mode: "until_device_restart", minutes: 15, lockOnSleep: false };
-  $("lockTimeout").value = prefs.mode === "idle" ? String(prefs.minutes || 15) : "until_device_restart";
-  $("lockSleep").checked = prefs.lockOnSleep === true;
+async function fill(id) {
+  const r = await send({ type: "desktopFill", id });
+  if (r && r.ok) { toast(t("filled")); setTimeout(() => window.close(), 500); }
+  else toast(t("fillFail"), true);
 }
 
-$("lockTimeout").addEventListener("change", () =>
-  run(async () => {
-    const value = $("lockTimeout").value;
-    if (value === "until_device_restart") $("lockSleep").checked = false;
-    else if (!$("lockSleep").checked && value !== "until_device_restart") $("lockSleep").checked = true;
-    const prefs = value === "until_device_restart"
-      ? { mode: "until_device_restart", minutes: 15, lockOnSleep: false }
-      : { mode: "idle", minutes: Number(value), lockOnSleep: $("lockSleep").checked };
-    return send({ type: "setLockPrefs", prefs });
-  }),
-);
-$("lockSleep").addEventListener("change", () => $("lockTimeout").dispatchEvent(new Event("change")));
+function render() {
+  const s = state || { running: false };
+  const line = $("stateLine");
+  line.className = `state ${s.unlocked ? "on" : s.running ? "locked" : ""}`;
+  $("stateText").textContent = s.unlocked ? t("open") : s.running ? t("locked") : t("closed");
+  $("logo").src = s.unlocked ? "icons/icon-32.png" : "icons/icon-locked-32.png";
+  $("vClosed").hidden = s.running;
+  $("vLocked").hidden = !s.running || s.unlocked;
+  $("vOpen").hidden = !s.unlocked || addOpen;
+  $("vAdd").hidden = !s.unlocked || !addOpen;
+  $("addBtn").hidden = !s.unlocked || addOpen;
+  $("openApp").hidden = !s.running;
+  if (!s.unlocked) return;
+  $("siteHost").textContent = s.host || t("noSite");
+  $("siteIcon").textContent = (s.host || "?").replace(/^www\./, "").charAt(0).toUpperCase() || "?";
+  const list = $("matches");
+  list.replaceChildren(...(s.entries || []).map((e) => entryRow(e, true)));
+  $("noMatch").hidden = Boolean((s.entries || []).length) || !s.host;
+  $("noMatch").textContent = t("noMatch");
+}
 
-run(async () => {
-  await loadLockPrefs();
-  return send({ type: "getState" });
-});
+async function refresh() {
+  state = await send({ type: "desktopState" });
+  render();
+  clearTimeout(pollTimer);
+  // While closed or locked, follow the app: the window turns green by itself once it is opened.
+  if (!state || !state.unlocked) pollTimer = setTimeout(refresh, 1500);
+}
 
-
-// v1.2.0: Desktop bridge pairing token
-(async function initBridgeToken() {
-  const input = document.getElementById("bridgeToken");
-  const btn = document.getElementById("saveBridgeToken");
-  if (!input || !btn) return;
-  try {
-    const stored = await chrome.storage.local.get(["bridgeToken"]);
-    if (stored && typeof stored.bridgeToken === "string") input.value = stored.bridgeToken;
-  } catch {
-    /* ignore */
+function fillVaults(select) {
+  select.replaceChildren();
+  for (const v of (state && state.vaults) || []) {
+    const o = mk("option", "", v.locked ? `${v.label} (${t("lockedVault")})` : v.label);
+    o.value = v.id;
+    if (v.id === state.suggest) o.selected = true;
+    select.append(o);
   }
-  btn.addEventListener("click", async () => {
-    const token = String(input.value || "").trim();
-    await chrome.storage.local.set({ bridgeToken: token });
-    const status = document.getElementById("status");
-    if (status) status.textContent = token ? "Eşleştirme kodu kaydedildi." : "Eşleştirme kodu temizlendi.";
+  select.closest("label").hidden = select.options.length < 2;
+}
+
+function openAdd(tab = "login") {
+  addOpen = true;
+  $("aSite").value = (state && state.host) || "";
+  $("aUser").value = ""; $("aPass").value = ""; $("aPass").type = "password";
+  $("nTitle").value = (state && state.title) || ""; $("nText").value = "";
+  $("nUrl").closest("label").hidden = !(state && state.url);
+  fillVaults($("aVault1")); fillVaults($("aVault2"));
+  // Login needs a website; on other pages the note tab opens.
+  switchTab(state && state.host ? tab : "note");
+  render();
+  setTimeout(() => (tab === "note" || !(state && state.host) ? $("nTitle") : $("aUser")).focus(), 30);
+}
+function closeAdd() { addOpen = false; render(); }
+function switchTab(tab) {
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  $("fLogin").hidden = tab !== "login";
+  $("fNote").hidden = tab !== "note";
+  $("tabLogin").disabled = !(state && state.host);
+}
+
+function strongPassword(len = 20) {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?-_";
+  const out = [];
+  const buf = new Uint32Array(len);
+  crypto.getRandomValues(buf);
+  for (let i = 0; i < len; i += 1) out.push(chars[buf[i] % chars.length]);
+  return out.join("");
+}
+
+async function init() {
+  try { const st = await ext.storage.local.get(["lang"]); lang = st.lang === "en" ? "en" : "tr"; } catch { /* ignore */ }
+  applyTexts();
+  $("stateText").textContent = t("checking");
+
+  $("launchBtn").addEventListener("click", async () => {
+    const btn = $("launchBtn");
+    btn.disabled = true; btn.textContent = t("launching");
+    const r = await send({ type: "desktopLaunch" });
+    if (!r || !r.ok) { $("launchMsg").textContent = r && r.error === "open_by_hand" ? t("openByHand") : t("notInstalled"); $("launchMsg").hidden = false; }
+    setTimeout(() => { btn.disabled = false; btn.textContent = t("launch"); }, 4000);
   });
-})();
+  $("unlockBtn").addEventListener("click", () => send({ type: "desktopUnlock" }));
+  $("openApp").addEventListener("click", () => send({ type: "desktopLaunch" }));
+  $("advanced").addEventListener("click", () => { location.href = "classic.html"; });
+  $("addBtn").addEventListener("click", () => openAdd("login"));
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  document.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", closeAdd));
+  $("genBtn").addEventListener("click", () => { $("aPass").value = strongPassword(); $("aPass").type = "text"; });
+  $("showBtn").addEventListener("click", () => { $("aPass").type = $("aPass").type === "password" ? "text" : "password"; });
+
+  $("fLogin").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!$("aPass").value) { toast(t("needPass"), true); return; }
+    const r = await send({ type: "desktopSaveLogin", url: (state && state.url) || "", title: (state && state.title) || "", username: $("aUser").value.trim(), password: $("aPass").value, account: $("aVault1").value || "" });
+    if (r && r.ok) { toast(t("savedLogin")); closeAdd(); setTimeout(refresh, 900); } else toast(t("failed"), true);
+  });
+  $("fNote").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const title = $("nTitle").value.trim(), text = $("nText").value;
+    if (!title && !text.trim()) { toast(t("needNote"), true); return; }
+    const r = await send({ type: "desktopSaveNote", title, text, withUrl: $("nUrl").checked, account: $("aVault2").value || "" });
+    if (r && r.ok) { toast(t("savedNote")); closeAdd(); } else toast(r && r.error === "old_app" ? t("oldApp") : t("failed"), true);
+  });
+
+  $("search").addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    const q = $("search").value.trim();
+    searchTimer = setTimeout(async () => {
+      const box = $("results");
+      if (!q) { box.replaceChildren(); return; }
+      const r = await send({ type: "desktopSearch", q });
+      const matchIds = new Set(((state && state.entries) || []).map((e) => e.id));
+      if (r && r.oldApp) { box.replaceChildren(mk("p", "muted small empty", t("oldApp"))); return; }
+      const items = (r && r.entries) || [];
+      box.replaceChildren(...(items.length ? items.map((e) => entryRow(e, matchIds.has(e.id))) : [mk("p", "muted small empty", t("noResult"))]));
+    }, 200);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && addOpen) { e.preventDefault(); closeAdd(); } });
+
+  await refresh();
+}
+
+init();

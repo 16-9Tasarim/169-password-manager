@@ -1,19 +1,19 @@
 {
-  "version": "1.2.64",
-  "webBuildId": "v1.2.64-20261229T180000Z",
+  "version": "1.2.66",
+  "webBuildId": "v1.2.66-20261229T125615Z",
   "releaseDate": "2026-12-29",
-  "notesTr": "Kayıt, kitap, takvim, belge, hatırlatma ve kategori pencerelerinde en üstte hep görünen «Geri» ve × düğmesi: kapatınca yazdıkların kaydedilir, yalnız «Vazgeç» kaydetmeden kapatır. Telefonda bu pencereler tam ekran açılır. Notlar telefonda kendi sayfasında açılır ve çıkınca kaydedilir. Android geri tuşu açık pencereyi kaydedip kapatır. Vivaldi tarayıcısı desteği; internetsizken yanlış ana şifrede doğru uyarı; çok kayıtlı kategori silme hızlandı.",
-  "notesEn": "Entry, book, calendar, document, reminder and category windows now have a Back and × button that always stays at the top: closing saves what you typed, and only Cancel closes without saving. On the phone these windows open full screen. Notes open on their own page on the phone and are saved when you leave. Android's back button saves and closes the open window. Vivaldi browser support; the right message for a wrong master password without internet; deleting a category with many records is much faster.",
+  "notesTr": "Sol menüde Kayıt türleri altında Notlar'ın hemen altında «Kitaplar» satırı (kitap sayısıyla, dokununca doğrudan kitaplar açılır). Yeni kayıt penceresinde «Kitap» seçeneği: kitap adını yazıp seçince kitap penceresi açılır, kapak ve yazar kendiliğinden gelir. Kayıt, kitap, takvim, belge, hatırlatma ve kategori pencerelerinde en üstte hep görünen «Geri» ve × düğmesi: kapatınca yazdıkların kaydedilir, yalnız «Vazgeç» kaydetmeden kapatır. Telefonda bu pencereler tam ekran açılır. Notlar telefonda kendi sayfasında açılır ve çıkınca kaydedilir. Android geri tuşu açık pencereyi kaydedip kapatır. Vivaldi tarayıcısı desteği; internetsizken yanlış ana şifrede doğru uyarı; çok kayıtlı kategori silme hızlandı.",
+  "notesEn": "The side menu now shows «Books» right under Notes in the record types (with its count; tap to open your books). The add window now has a Book choice: type the title, pick it and the book window opens with cover and author filled in. Entry, book, calendar, document, reminder and category windows now have a Back and × button that always stays at the top: closing saves what you typed, and only Cancel closes without saving. On the phone these windows open full screen. Notes open on their own page on the phone and are saved when you leave. Android's back button saves and closes the open window. Vivaldi browser support; the right message for a wrong master password without internet; deleting a category with many records is much faster.",
   "windowsX64": {
     "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
     "sha256": "a662b89c94dc1677820407dcfb5766bb9c13bebff9a3e1e69229e43b01c89afb",
     "size": 204233571
   },
   "macArm64Zip": {
-    "version": "1.2.62",
-    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.62/169-Password-Manager-mac-arm64.zip",
-    "sha256": "b00efd887cd350cec00dc5d08d6dd35cedaf2b1d6b565f86cfdaec339b76ecbc",
-    "size": 121391833,
-    "dmgSha256": "63265cc8e3385cea4333d25cedf97af1ab0d65441695a7610f930fdf6a3ff55f"
+    "version": "1.2.64",
+    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.64/169-Password-Manager-mac-arm64.zip",
+    "sha256": "1aa68ab680040d987d10d2ef0f8ab7c8884be75b3e9b8cb78f66c072b429e0ce",
+    "size": 121541619,
+    "dmgSha256": "a17e546a4b484a9ea32b4fd0fa5b277d759e637d0550e5327c5837d7a0e88c50"
   }
 }

@@ -78,7 +78,7 @@ export function BooksPane() {
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("all");
   const [status, setStatus] = useState<"all" | BookStatus>("all");
-  const [editing, setEditing] = useState<{ item: OpenItem | null; accountId: string } | null>(null);
+  const [editing, setEditing] = useState<{ item: OpenItem | null; accountId: string; name?: string } | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
   const [reading, setReading] = useState<{ id: string; accountId: string } | null>(null);
   // v1.2.62: a book tapped in Favourites / search opens here.
@@ -96,6 +96,23 @@ export function BooksPane() {
     window.addEventListener("pm169:open-book", open);
     return () => window.removeEventListener("pm169:open-book", open);
   }, [all]);
+  // v1.2.65: «Kitap» chosen in the general add window opens a new book here.
+  useEffect(() => {
+    const start = () => {
+      let raw = "";
+      try { raw = window.sessionStorage.getItem("pm169.newBook") || ""; window.sessionStorage.removeItem("pm169.newBook"); } catch { /* ignore */ }
+      if (!raw) return;
+      let req: { name?: unknown; account?: unknown } = {};
+      try { req = JSON.parse(raw); } catch { /* ignore */ }
+      const wanted = typeof req.account === "string" ? v.accounts.find((a) => a.accountId === req.account && !a.locked)?.accountId : "";
+      const owner = wanted || accountId;
+      if (!owner) return;
+      setEditing({ item: null, accountId: owner, name: typeof req.name === "string" ? req.name.slice(0, 200) : "" });
+    };
+    start();
+    window.addEventListener("pm169:new-book", start);
+    return () => window.removeEventListener("pm169:new-book", start);
+  }, [accountId, v.accounts]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr");
@@ -201,7 +218,7 @@ export function BooksPane() {
         })}
       </div>
       {reading && (() => { const row = all.find((r) => r.item.id === reading.id); return row ? <BookPage item={row.item} accountId={row.accountId} onEdit={(item) => setEditing({ item, accountId: row.accountId })} onClose={() => setReading(null)} /> : null; })()}
-      {editing && <BookEditor item={editing.item} accountId={editing.accountId} cats={cats} onAddCat={(c) => { if (!cats.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) saveOwnCats([...ownCats, c]); }} onClose={() => setEditing(null)} />}
+      {editing && <BookEditor item={editing.item} initialName={editing.name} accountId={editing.accountId} cats={cats} onAddCat={(c) => { if (!cats.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) saveOwnCats([...ownCats, c]); }} onClose={() => setEditing(null)} />}
       {catsOpen && <BookCatsModal cats={cats} counts={counts} books={all} onSave={saveOwnCats} onClose={() => setCatsOpen(false)} />}
     </div>
   );
@@ -415,7 +432,7 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
   );
 }
 
-function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenItem | null; accountId: string; cats: string[]; onAddCat: (c: string) => void; onClose: () => void }) {
+function BookEditor({ item, initialName, accountId, cats, onAddCat, onClose }: { item: OpenItem | null; initialName?: string; accountId: string; cats: string[]; onAddCat: (c: string) => void; onClose: () => void }) {
   const v = useVault();
   const en = v.settings.lang === "en";
   const [draft, setDraft] = useState<EntryData>(() => {
@@ -423,6 +440,7 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
     const d = emptyEntry("memo");
     d.template = BOOK_TEMPLATE;
     d.fields = { bookStatus: "want" };
+    if (initialName) d.name = initialName;
     return d;
   });
   const [hits, setHits] = useState<CoverHit[]>([]);

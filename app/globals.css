@@ -3013,3 +3013,8 @@ html[data-theme="light"] .save-head-note { color: #b45309; }
   .note-page-bar .ghost { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
   .notes-editor:not(.open) { display: none; }
 }
+
+/* v1.2.66: «Kitaplar» as a sub-row of «Notlar» in the side menu */
+.navbtn.nav-sub { position: relative; padding-left: 30px; font-size: 13px; }
+.navbtn.nav-sub::before { content: ""; position: absolute; left: 18px; top: 4px; bottom: 50%; width: 8px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.navbtn.nav-sub svg { width: 15px; height: 15px; }

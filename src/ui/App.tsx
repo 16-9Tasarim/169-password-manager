@@ -1,7 +1,7 @@
 "use client";
 import type React from "react";
 
-import { type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
 import { api, ApiError } from "@/client/api";
@@ -62,6 +62,13 @@ function openBook(v: { setView: (view: string) => void }, id: string) {
   v.setView("memo");
   window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: "books" }));
   window.dispatchEvent(new Event("pm169:open-book"));
+}
+/** v1.2.65: «Kitap» in the add window → the Books tab with a new book window (the name typed so far comes along). */
+function newBook(v: { setView: (view: string) => void }, name: string, account: string) {
+  try { window.localStorage.setItem("pm169.notesTab", "books"); window.sessionStorage.setItem("pm169.newBook", JSON.stringify({ name: name.trim(), account })); } catch { /* ignore */ }
+  v.setView("memo");
+  window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: "books" }));
+  window.dispatchEvent(new Event("pm169:new-book"));
 }
 import { ShareLinkModal } from "@/ui/ShareLinkModal";
 import { SnapshotsPanel } from "@/ui/SnapshotsPanel";
@@ -934,7 +941,9 @@ function navCount(v: ReturnType<typeof useVault>, id: string) {
   if (id === "all") return items.filter((item) => !item.deletedAt).length;
   if (id === "quick") return items.filter((item) => item.data.favorite || item.data.quickAccess).length;
   if (id === "wifi") return items.filter(isWifiItem).length;
-  if (id === "memo") return items.filter((item) => item.data.kind === "memo" && !isWifiItem(item)).length;
+  // v1.2.66: books have their own row under «Notlar», so each row counts only its own records.
+  if (id === "memo") return items.filter((item) => item.data.kind === "memo" && !isWifiItem(item) && !isBook(item.data)).length;
+  if (id === "books") return items.filter((item) => item.data.kind === "memo" && isBook(item.data)).length;
   if (KINDS.includes(id as Kind)) return items.filter((item) => item.data.kind === id).length;
   if (id === "expiry") return items.filter((item) => item.expiresOn || item.data.fields.membership || item.data.logins[0]?.expiresOn).length;
   if (id === "trash") return items.length;
@@ -1197,10 +1206,28 @@ function MobileMore() {
   );
 }
 
+/** v1.2.66: which tab of «Notlar» is open (Notes or Books), kept in step with the Notes screen. */
+function useNotesTab(): ["notes" | "books", (t: "notes" | "books") => void] {
+  const read = () => { try { return window.localStorage.getItem("pm169.notesTab") === "books" ? "books" as const : "notes" as const; } catch { return "notes" as const; } };
+  const [tab, setTab] = useState<"notes" | "books">(read);
+  useEffect(() => {
+    const on = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t === "books" || t === "notes") setTab(t); };
+    window.addEventListener("pm169:notes-tab", on);
+    return () => window.removeEventListener("pm169:notes-tab", on);
+  }, []);
+  const go = (t: "notes" | "books") => {
+    setTab(t);
+    try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ }
+    window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: t }));
+  };
+  return [tab, go];
+}
+
 function NavGroup({ label, items, more = [], id = "", hideEmpty = false, onEdit, customized = false, onItemClick, pressHandlers }: { label: string; items: NavItem[]; more?: NavItem[]; id?: string; hideEmpty?: boolean; onEdit?: () => void; customized?: boolean; onItemClick?: (id: string) => void; pressHandlers?: Record<string, unknown> }) {
   const v = useVault();
   const breachBadge = useSecurityBadge();
   const en = v.settings.lang === "en";
+  const [notesTab, goNotesTab] = useNotesTab();
   // v1.2.18: record types without records move under «Daha fazla» (adding one is still possible from «Ekle»).
   if (hideEmpty) {
     const empty = items.filter((item) => navCount(v, item.id) === 0 && v.view !== item.id);
@@ -1227,6 +1254,24 @@ function NavGroup({ label, items, more = [], id = "", hideEmpty = false, onEdit,
       {visible.map((item) => {
         const Icon = item.icon;
         const count = navCount(v, item.id);
+        if (item.id === "memo") {
+          // v1.2.66: «Kitaplar» sits right under «Notlar» as its own row (the owner: books must be visible in the record types).
+          const open = (t: "notes" | "books") => { onItemClick?.(item.id); goNotesTab(t); v.setView("memo"); };
+          return (
+            <Fragment key={item.id}>
+              <button className={`navbtn ${v.view === "memo" && notesTab === "notes" ? "active" : ""}`} data-testid="nav-memo" onClick={() => open("notes")}>
+                <Icon />
+                <span>{v.t(item.key)}</span>
+                {count !== null && <span className="count">{count}</span>}
+              </button>
+              <button className={`navbtn nav-sub ${v.view === "memo" && notesTab === "books" ? "active" : ""}`} data-testid="nav-books" onClick={() => open("books")}>
+                <BookOpen />
+                <span>{en ? "Books" : "Kitaplar"}</span>
+                <span className="count">{navCount(v, "books")}</span>
+              </button>
+            </Fragment>
+          );
+        }
         const active = v.view === item.id || (item.id === "all" && v.view === "vault");
         return (
           <button key={item.id} className={`navbtn ${active ? "active" : ""}`} onClick={() => { onItemClick?.(item.id); v.setView(item.id); }}>
@@ -4764,6 +4809,15 @@ function EditorModal() {
           >
             <Wifi size={14} />Wi-Fi
           </button>
+          <button
+            type="button"
+            data-testid="kind-tab-book"
+            className="ghost"
+            title={en ? "Opens the book window: cover, author and category fill in by themselves" : "Kitap penceresini açar: kapak, yazar ve kategori kendiliğinden gelir"}
+            onClick={() => { const name = draft.name; const account = editor.email; v.setEditor(null); newBook(v, name, account); }}
+          >
+            <BookOpen size={14} />{en ? "Book" : "Kitap"}
+          </button>
         </div>
         )}
 
@@ -6073,7 +6127,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.64/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.66/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

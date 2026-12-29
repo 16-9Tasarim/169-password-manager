@@ -6,7 +6,7 @@ It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its ow
 
 > 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
 
-**Current version: 1.2.62** (December 2026).
+**Current version: 1.2.66** (December 2026).
 
 ---
 
@@ -52,6 +52,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Recent changes
 
+- **1.2.66:** a Book option in the Add window, and Books listed separately under Notes in the side menu, each with its own count.
+- **1.2.64:** Back and close buttons that save in every editor window; full-screen editors on phones.
 - **1.2.62:** tap a book cover to open its full page (wide review box, page-numbered notes), author and category fill in from the title, bold / underline / italic in book notes, add a whole category to Favourites, and page-note saves that wait for each other so no text is lost.
 - **1.2.61:** on phones the bottom «More» button lists every section, and an open note fits the screen.
 - **1.2.60:** a Books tab next to Notes (`src/ui/BooksView.tsx`, `src/client/books.ts`): books are encrypted vault items; to find a cover, only the title and author are sent to Open Library. Notes take pictures and tables inside the text, fonts and favourites. The browser extension became simpler and has no password or pairing step while the desktop app is open.

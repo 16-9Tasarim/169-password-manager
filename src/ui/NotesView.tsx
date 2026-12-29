@@ -56,7 +56,11 @@ export function NotesView(props: Props) {
   const scoped = scopeAccounts(v.accounts, v.active);
   const noteCount = noteRows(scoped, false).length;
   const bookCount = noteRows(scoped, true).length;
-  const pick = (t: "notes" | "books") => { setTab(t); try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ } };
+  const pick = (t: "notes" | "books") => {
+    setTab(t);
+    try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ }
+    window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: t })); // v1.2.66: the side menu follows the tab
+  };
   // v1.2.62: «Kitaplar» has its own menu entry; it opens this view on the Books tab.
   useEffect(() => {
     const on = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t === "books" || t === "notes") setTab(t); };

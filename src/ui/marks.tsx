@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { FileCheck2, 
+import { BookOpen, FileCheck2, 
   AppWindow,
   Bookmark,
   Building2,
@@ -18,6 +18,7 @@ import { FileCheck2,
   Wifi,
   Clock3 } from "lucide-react";
 import { faviconUrlFor } from "@/client/favicon";
+import { isBook } from "@/client/books";
 import { entropyOf, strengthLabel } from "@/client/passwords";
 import { entryPassword, isExpiryReminderEntry, type Kind, type OpenItem } from "@/client/types";
 import type { Account } from "@/ui/state";
@@ -96,6 +97,11 @@ export function SiteFavicon({ url, name, fallback }: { url?: string | null; name
 }
 
 export function ItemGlyph({ item }: { item: OpenItem }) {
+  // v1.2.62: books show their cover (kept encrypted inside the record).
+  if (isBook(item.data)) {
+    const src = item.data.fields.bookCover || "";
+    return <div className="tile book">{src.startsWith("data:image/") ? <img src={src} alt="" /> : <BookOpen />}</div>;
+  }
   const wifi = isWifiItem(item);
   const expiry = isExpiryReminderEntry(item.data);
   const kind = wifi ? "wifi" : item.data.kind;

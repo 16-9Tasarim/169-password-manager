@@ -18,14 +18,16 @@ const manifest = {
   version: pkg.version,
   webBuildId,
   releaseDate: new Date().toISOString().slice(0, 10),
-  notesTr: "Yeni Kitaplar sekmesi (kapak otomatik bulunur, açıklama, yorum, puan, düzenlenebilir kategoriler); notlar zenginleşti (metnin içine görsel yapıştır / sürükle, tablo, yazı tipi, notu Favoriler'e taşı, kesik başlıklar düzeldi); tarayıcı eklentisi sadeleşti: uygulama açıkken açık, şifre ya da eşleştirme kodu yok, siteye ait girişleri gösterir, «Ekle» ile giriş ya da not eklenir; eklenti uygulamadan tek tıkla mağazadan kurulur.",
-  notesEn: "New Books tab (cover found automatically, description, review, rating, editable categories); richer notes (paste / drop pictures into the text, tables, fonts, move a note to Favourites, cut titles fixed); simpler browser extension: on while the app is open, no password or pairing code, shows the site's logins, «Add» saves a login or a note; install it from the app with one click from the store.",
+  notesTr: "Kitaplar: kapağa dokununca kitabın tam sayfası açılır (yorumun geniş alanda, sayfa numaralı notlar sayfa sırasıyla); kitap adını yazınca yazar ve kategori kendiliğinden gelir; kartın altına doğrudan not; notlarda kalın, altı çizili ve italik yazı; bir kategoriyi tek dokunuşla Favoriler'e ekle; telefonda «Diğer» menüsünde ayrı Kitaplar; not listesindeki kesik kartlar düzeldi.",
+  notesEn: "Books: tap a cover for the full book page (your review in a wide box, page-numbered notes in page order); author and category fill themselves from the title; write a note right under the card; bold, underline and italic in book notes; add a whole category to Favourites in one tap; Books has its own entry in the phone «More» menu; cut-off note cards fixed.",
   // 26.12.2026: the Windows zip is downloaded from GitHub Releases (unlimited, free), not Firebase Hosting: 204 MB
   // updater downloads used up the Hosting bandwidth quota (509) and now cost money on Blaze. Before deploying,
   // attach this exact zip to release v<version> in your-org/your-releases-repo (label None, so the
   // Mac release stays Latest) and check its sha256 after download. Never use /latest/ here.
   windowsX64: {
-    url: `https://github.com/your-org/your-releases-repo/releases/download/v${pkg.version}/169-Password-Manager-Setup.zip`,
+    // 1.2.60: this PC cannot upload to GitHub Releases (no gh), and a GitHub link without an uploaded file gave a 404. The zip is
+    // served from our own Hosting (signed list + SHA-256 protect it).
+    url: "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
     sha256: "",
     size: 0,
   },

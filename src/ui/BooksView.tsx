@@ -1,13 +1,16 @@
 "use client";
 
 // v1.2.60: «Kitaplar» tab inside Notes. A book = encrypted memo record (template «book»).
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, Globe, ImageOff, ImagePlus, Loader2, Pencil, Plus, RefreshCw, Search, Settings2, Star, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { htmlToText, textToHtml } from "@/client/noteHtml";
+import { MiniRich, RichView } from "./MiniRich";
+import { ArrowLeft, BookOpen, BookMarked, Check, Globe, ImageOff, ImagePlus, Loader2, Pencil, Plus, RefreshCw, Search, Settings2, Star, Trash2 } from "lucide-react";
 import { emptyEntry, type EntryData, type OpenItem } from "@/client/types";
 import { compressNoteImage } from "@/client/noteImages";
 import {
   BOOK_STATUS, BOOK_TEMPLATE, bookCatCounts, bookHue, bookInitials, bookRating, bookStatus, cleanCat, DEFAULT_BOOK_CATS_EN, DEFAULT_BOOK_CATS_TR,
-  downloadCover, mergeBookCats, planCatChange, searchCovers, type BookStatus, type CoverHit,
+  cleanPage, downloadCover, guessBookCat, mergeBookCats, parsePageNotes, serializePageNotes, type PageNote, planCatChange, searchCovers, type BookStatus, type CoverHit,
 } from "@/client/books";
 import { useVault } from "@/ui/state";
 import { AccountTag, scopeAccounts } from "@/ui/accountScope";
@@ -39,6 +42,14 @@ export function BookCover({ data, size = "md" }: { data: Pick<EntryData, "name" 
   );
 }
 
+/** v1.2.62: the review with bold / underline. Falls back to the plain text if it was changed somewhere that keeps only plain text. */
+function reviewHtml(d: EntryData): string {
+  const body = d.body || "";
+  const html = d.fields.bookReviewHtml || "";
+  if (html && htmlToText(html).trim() === body.trim()) return html;
+  return textToHtml(body);
+}
+
 function Stars({ value, onChange }: { value: number; onChange?: (n: number) => void }) {
   return (
     <span className={`book-stars ${onChange ? "edit" : ""}`}>
@@ -67,6 +78,22 @@ export function BooksPane() {
   const [status, setStatus] = useState<"all" | BookStatus>("all");
   const [editing, setEditing] = useState<{ item: OpenItem | null; accountId: string } | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
+  const [reading, setReading] = useState<{ id: string; accountId: string } | null>(null);
+  // v1.2.62: a book tapped in Favourites / search opens here.
+  useEffect(() => {
+    const open = () => {
+      let id = "";
+      try { id = window.sessionStorage.getItem("pm169.openBook") || ""; } catch { /* ignore */ }
+      if (!id) return;
+      const row = all.find((r) => r.item.id === id);
+      if (!row) return;
+      try { window.sessionStorage.removeItem("pm169.openBook"); } catch { /* ignore */ }
+      setReading({ id: row.item.id, accountId: row.accountId });
+    };
+    open();
+    window.addEventListener("pm169:open-book", open);
+    return () => window.removeEventListener("pm169:open-book", open);
+  }, [all]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("tr");
@@ -83,6 +110,27 @@ export function BooksPane() {
       .sort((a, b) => Number(isFav(b.item)) - Number(isFav(a.item)) || a.item.data.name.localeCompare(b.item.data.name, "tr"));
   }, [all, query, cat, status]);
   const none = all.filter((r) => !cleanCat(r.item.data.fields.bookCat || "")).length;
+
+  // v1.2.62: a whole category (or the current filtered list) to Favourites / Quick Access in one tap.
+  const [favBusy, setFavBusy] = useState(false);
+  const groupLabel = cat === "none" ? (en ? "Uncategorised" : "Kategorisiz") : cat;
+  const allFav = rows.length > 0 && rows.every((r) => isFav(r.item));
+  async function favGroup() {
+    if (favBusy || !rows.length) return;
+    const next = !allFav;
+    setFavBusy(true);
+    let n = 0;
+    try {
+      for (const { item, accountId: owner } of rows) {
+        if (isFav(item) === next) continue;
+        await v.saveItem(owner, { ...item.data, favorite: next, quickAccess: next }, item);
+        n += 1;
+      }
+      v.setToast({ text: next
+        ? (en ? `${n} books added to Favourites / Quick Access` : `${n} kitap Favoriler / Hızlı Erişim'e eklendi`)
+        : (en ? `${n} books removed from Favourites` : `${n} kitap favorilerden çıkarıldı`) });
+    } finally { setFavBusy(false); }
+  }
 
   function saveOwnCats(next: string[]) {
     setOwnCats(next);
@@ -108,6 +156,15 @@ export function BooksPane() {
         {none > 0 && <button className={`cat-chip ${cat === "none" ? "on" : ""}`} onClick={() => setCat("none")}>{en ? "Uncategorised" : "Kategorisiz"}<span className="cat-chip-n">{none}</span></button>}
         <button className="cat-chip add" data-testid="book-cats-edit" onClick={() => setCatsOpen(true)}><Settings2 size={13} />{en ? "Edit categories" : "Kategorileri düzenle"}</button>
       </div>
+      {cat !== "all" && cat !== "fav" && rows.length > 0 && (
+        <div className="books-group-bar" data-testid="books-group-bar">
+          <span><strong>{groupLabel}</strong> · {en ? `${rows.length} books` : `${rows.length} kitap`}</span>
+          <button type="button" className={`ghost small ${allFav ? "on" : ""}`} data-testid="books-group-fav" disabled={favBusy} onClick={() => void favGroup()}>
+            {favBusy ? <Loader2 className="spin" size={14} /> : <Star size={14} fill={allFav ? "currentColor" : "none"} />}
+            {allFav ? (en ? "Remove all from Favourites" : "Hepsini favorilerden çıkar") : (en ? "Add all to Favourites / Quick Access" : "Hepsini Favoriler / Hızlı Erişim'e ekle")}
+          </button>
+        </div>
+      )}
       {!all.length && (
         <div className="notes-empty-pane books-empty">
           <BookOpen size={38} />
@@ -120,7 +177,7 @@ export function BooksPane() {
         {rows.map(({ item, accountId: owner }) => {
           const st = BOOK_STATUS.find((s) => s.id === bookStatus(item.data))!;
           return (
-            <div key={item.id} role="button" tabIndex={0} className="book-card" data-testid="book-card" onClick={() => setEditing({ item, accountId: owner })} onKeyDown={(e) => { if (e.key === "Enter") setEditing({ item, accountId: owner }); }}>
+            <div key={item.id} role="button" tabIndex={0} className="book-card" data-testid="book-card" onClick={() => setReading({ id: item.id, accountId: owner })} onKeyDown={(e) => { if (e.key === "Enter") setReading({ id: item.id, accountId: owner }); }}>
               <div className="book-card-cover">
                 <BookCover data={item.data} />
                 <span className="book-card-star"><FavStar item={item} accountId={owner} size={15} /></span>
@@ -133,13 +190,226 @@ export function BooksPane() {
               </span>
               {item.data.fields.bookCat && <span className="book-card-cat">{item.data.fields.bookCat}</span>}
               {!v.active && <AccountTag account={v.accounts.find((a) => a.accountId === owner)} compact />}
+              <BookCardNote item={item} accountId={owner} />
+              {(() => { const n = parsePageNotes(item.data.fields.bookPages).length; return (
+                <span className={`book-card-pages ${n ? "" : "is-empty"}`} data-testid="book-card-pages"><BookMarked size={13} />{n ? (en ? `${n} page notes` : `${n} sayfa notu`) : (en ? "Add a page note" : "Sayfa notu ekle")}</span>
+              ); })()}
             </div>
           );
         })}
       </div>
+      {reading && (() => { const row = all.find((r) => r.item.id === reading.id); return row ? <BookPage item={row.item} accountId={row.accountId} onEdit={(item) => setEditing({ item, accountId: row.accountId })} onClose={() => setReading(null)} /> : null; })()}
       {editing && <BookEditor item={editing.item} accountId={editing.accountId} cats={cats} onAddCat={(c) => { if (!cats.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) saveOwnCats([...ownCats, c]); }} onClose={() => setEditing(null)} />}
       {catsOpen && <BookCatsModal cats={cats} counts={counts} books={all} onSave={saveOwnCats} onClose={() => setCatsOpen(false)} />}
     </div>
+  );
+}
+
+/** v1.2.62: own notes / review right under the book card — tap to write, saved when you leave the box. */
+function BookCardNote({ item, accountId }: { item: OpenItem; accountId: string }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [editing, setEditing] = useState(false);
+  const [html, setHtml] = useState(() => reviewHtml(item.data));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (!editing) setHtml(reviewHtml(item.data)); }, [item.data, editing]);
+  async function save() {
+    setEditing(false);
+    const text = htmlToText(html);
+    if (html === reviewHtml(item.data)) return;
+    setSaving(true);
+    try {
+      await v.saveItem(accountId, { ...item.data, body: text, fields: { ...item.data.fields, bookReviewHtml: html }, modifiedAt: new Date().toISOString() }, item);
+      v.setToast({ text: en ? "Note saved" : "Not kaydedildi" });
+    } catch {
+      v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
+      setHtml(reviewHtml(item.data));
+    } finally {
+      setSaving(false);
+    }
+  }
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  if (editing) {
+    return (
+      <div className="book-card-note editing" data-testid="book-card-note-input" onClick={stop}
+        onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { setHtml(reviewHtml(item.data)); setEditing(false); } }}>
+        <MiniRich docKey={`card-${item.id}`} html={html} en={en} autoFocus minHeight={90} onChange={(h) => setHtml(h)} onBlur={() => void save()}
+          placeholder={en ? "Your notes, quotes, review…" : "Notların, sevdiğin cümleler, yorumun…"} />
+        <span className="muted tiny">{en ? "Saved when you tap outside." : "Dışarı dokununca kaydedilir."}</span>
+      </div>
+    );
+  }
+  const body = (item.data.body || "").trim();
+  return (
+    <button type="button" className={`book-card-note ${body ? "" : "is-empty"}`} data-testid="book-card-note" disabled={saving}
+      onClick={(e) => { e.stopPropagation(); setEditing(true); }} onKeyDown={stop}>
+      {saving ? <Loader2 className="spin" size={13} /> : <Pencil size={13} />}
+      {body ? <RichView className="book-card-note-text" html={html} /> : <span>{en ? "Add a note or review" : "Not / yorum yaz"}</span>}
+    </button>
+  );
+}
+
+/** v1.2.62: notes tied to a page number, always listed in page order. */
+function PageNotesEditor({ value, onChange }: { value: string; onChange: (raw: string) => void }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const list = useMemo(() => parsePageNotes(value), [value]);
+  const [page, setPage] = useState("");
+  const [draft, setDraft] = useState({ html: "", text: "" });
+  const [draftKey, setDraftKey] = useState(0);
+  const text = draft.text;
+  const pageRef = useRef<HTMLInputElement>(null);
+  const write = (next: PageNote[]) => onChange(serializePageNotes(next));
+  function add() {
+    const p = cleanPage(page);
+    if (!p || !text.trim()) return;
+    // Leave the text box first: its own «blur» writes the old text back, so the draft has to be cleared after that.
+    pageRef.current?.focus();
+    write([...list, { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, page: p, text: text.trim(), html: draft.html, at: new Date().toISOString() }]);
+    setDraft({ html: "", text: "" });
+    setDraftKey((k) => k + 1);
+    setPage("");
+  }
+  return (
+    <div className="field page-notes" data-testid="page-notes">
+      <span className="page-notes-title"><BookMarked size={14} />{en ? "Page notes" : "Sayfa notları"}{list.length > 0 && <em>{list.length}</em>}</span>
+      <div className="page-note-add">
+        <label className="page-no"><small>{en ? "Page" : "Sayfa"}</small>
+          <input ref={pageRef} inputMode="numeric" data-testid="page-note-page" value={page} onChange={(e) => setPage(e.target.value.replace(/[^\d]/g, "").slice(0, 5))} placeholder="41" />
+        </label>
+        <div className="page-note-rich" onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); add(); } }}>
+          <MiniRich docKey={`new-${draftKey}`} html={draft.html} en={en} testId="page-note-text" onChange={(h, t) => setDraft({ html: h, text: t })}
+            placeholder={en ? "What did you note on this page?" : "Bu sayfada ne not aldın?"} />
+        </div>
+        <button type="button" className="primary small" data-testid="page-note-add" disabled={!cleanPage(page) || !text.trim()} onClick={add}><Plus size={14} />{en ? "Add" : "Ekle"}</button>
+      </div>
+      {list.length > 0 && (
+        <ol className="page-note-list">
+          {list.map((n) => (
+            <li key={n.id} className="page-note" data-testid="page-note">
+              <label className="page-no"><small>{en ? "p." : "S."}</small>
+                <input inputMode="numeric" value={String(n.page)} aria-label={en ? "Page" : "Sayfa"}
+                  onChange={(e) => { const p = cleanPage(e.target.value); if (p) write(list.map((x) => (x.id === n.id ? { ...x, page: p } : x))); }} />
+              </label>
+              <div className="page-note-rich">
+                <MiniRich docKey={n.id} html={n.html && htmlToText(n.html).trim() === n.text.trim() ? n.html : textToHtml(n.text)} en={en} placeholder={en ? "Note" : "Not"}
+                  onChange={(h, t) => onChange(JSON.stringify(list.map((x) => (x.id === n.id ? { ...x, text: t, html: h } : x))))}
+                  onBlur={() => write(list)} />
+              </div>
+              <button type="button" className="iconbtn danger" aria-label={en ? "Delete note" : "Notu sil"} onClick={() => write(list.filter((x) => x.id !== n.id))}><Trash2 size={15} /></button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** v1.2.62: tap a cover → the whole book on one scrolling page: cover and details on top, then your own notes and review
+ *  in a wide box and the page notes in page order. Changes save themselves (a moment after you stop typing, and on close). */
+function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accountId: string; onEdit: (item: OpenItem) => void; onClose: () => void }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const d = item.data;
+  const [review, setReview] = useState(() => reviewHtml(d));
+  const [pages, setPages] = useState(d.fields.bookPages || "");
+  const [state, setState] = useState<"" | "saving" | "saved">("");
+  const latest = useRef({ item, review, pages });
+  // Keep in step with changes made elsewhere (the edit window, another device) unless you are typing something unsaved here.
+  const seen = useRef({ body: reviewHtml(d), pages: d.fields.bookPages || "" });
+  useEffect(() => {
+    const body = reviewHtml(d);
+    const pg = d.fields.bookPages || "";
+    setReview((r) => (r === seen.current.body ? body : r));
+    setPages((p) => (serializePageNotes(parsePageNotes(p)) === serializePageNotes(parsePageNotes(seen.current.pages)) ? pg : p));
+    seen.current = { body, pages: pg };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.body, d.fields.bookReviewHtml, d.fields.bookPages]);
+  latest.current = { item, review, pages };
+  // Saves run one after another, and each waits for the stored book to arrive: two saves at once would start from the same
+  // old copy, so the second would be refused or would put the old text back.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const waiting = useRef(0);
+  const inLine = useCallback((job: () => Promise<void>) => {
+    waiting.current += 1;
+    const run = queue.current.then(job).catch(() => undefined).finally(() => { waiting.current -= 1; });
+    queue.current = run;
+    return run;
+  }, []);
+  const arrived = useCallback(async (old: OpenItem) => {
+    const same = () => latest.current.item.revision === old.revision && latest.current.item.updatedAt === old.updatedAt;
+    for (let i = 0; i < 40 && same(); i += 1) await new Promise((done) => window.setTimeout(done, 25));
+    return !same();
+  }, []);
+  const store = useCallback(async () => {
+    const { item: cur, review: r, pages: p } = latest.current;
+    const cleanPages = serializePageNotes(parsePageNotes(p));
+    if (r === reviewHtml(cur.data) && cleanPages === (cur.data.fields.bookPages || "")) return;
+    setState("saving");
+    try {
+      seen.current = { body: r, pages: cleanPages };
+      await v.saveItem(accountId, { ...cur.data, body: htmlToText(r), fields: { ...cur.data.fields, bookReviewHtml: r, bookPages: cleanPages }, modifiedAt: new Date().toISOString() }, cur);
+      setState((await arrived(cur)) ? "saved" : "");
+    } catch {
+      setState("");
+      v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
+    }
+  }, [accountId, arrived, en, v]);
+  const flush = useCallback(() => inLine(store), [inLine, store]);
+  useEffect(() => { const t = window.setTimeout(() => void flush(), 900); return () => window.clearTimeout(t); }, [review, pages, flush]);
+  const close = useCallback(() => {
+    if (!waiting.current) { void flush(); onClose(); return; }
+    void flush().then(onClose); // a save is still running: the last words have to wait for it
+  }, [flush, onClose]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector(".book-editor")) close(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close]);
+  async function quick(fields: Record<string, string>) {
+    await flush();
+    await inLine(async () => {
+      const cur = latest.current.item;
+      await v.saveItem(accountId, { ...cur.data, fields: { ...cur.data.fields, ...fields }, modifiedAt: new Date().toISOString() }, cur);
+      await arrived(cur);
+    });
+  }
+  const st = BOOK_STATUS.find((x) => x.id === bookStatus(d)) || BOOK_STATUS[0];
+  return createPortal(
+    <div className="book-page" role="dialog" aria-modal="true" aria-label={d.name} data-testid="book-page">
+      <div className="book-page-bar">
+        <button type="button" className="ghost" data-testid="book-page-back" onClick={close}><ArrowLeft size={18} />{en ? "Books" : "Kitaplar"}</button>
+        <span className="book-page-state muted">{state === "saving" ? (en ? "Saving…" : "Kaydediliyor…") : state === "saved" ? (en ? "Saved" : "Kaydedildi") : ""}</span>
+        <FavStar item={item} accountId={accountId} size={17} />
+        <button type="button" className="ghost" data-testid="book-page-edit" onClick={() => void flush().then(() => onEdit(latest.current.item))}><Pencil size={16} />{en ? "Edit" : "Düzenle"}</button>
+      </div>
+      <div className="book-page-body">
+        <header className="book-page-hero">
+          <div className="book-page-cover"><BookCover data={d} size="lg" /></div>
+          <div className="book-page-info">
+            <h1>{d.name}</h1>
+            {d.fields.bookAuthor && <p className="book-page-author">{d.fields.bookAuthor}{d.fields.bookYear ? ` · ${d.fields.bookYear}` : ""}</p>}
+            <div className="seg">
+              {BOOK_STATUS.map((x) => <button key={x.id} type="button" className={st.id === x.id ? "on" : ""} onClick={() => void quick({ bookStatus: x.id })}>{en ? x.en : x.tr}</button>)}
+            </div>
+            <Stars value={bookRating(d)} onChange={(n) => void quick({ bookRating: String(n) })} />
+            {d.fields.bookCat && <span className="book-card-cat">{d.fields.bookCat}</span>}
+          </div>
+        </header>
+        {d.fields.bookDesc && <section className="book-page-sec"><h2>{en ? "About the book" : "Kitap hakkında"}</h2><p className="book-page-desc">{d.fields.bookDesc}</p></section>}
+        <section className="book-page-sec">
+          <h2><Pencil size={16} />{en ? "My notes and review" : "Kendi notlarım ve yorumum"}</h2>
+          <div className="book-page-review">
+            <MiniRich docKey={`page-${item.id}`} html={review} en={en} minHeight={220} testId="book-page-review" onChange={(h) => setReview(h)} onBlur={() => void flush()}
+              placeholder={en ? "Write as much as you like: what you thought, quotes, ideas… Only you can see this." : "İstediğin kadar yaz: ne düşündün, sevdiğin cümleler, fikirlerin… Bunu yalnız sen görürsün."} />
+          </div>
+        </section>
+        <section className="book-page-sec">
+          <PageNotesEditor value={pages} onChange={setPages} />
+        </section>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -183,7 +453,9 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
       const src = await compressNoteImage(blob, COVER_BUDGET);
       setDraft((d) => ({
         ...d,
-        fields: { ...d.fields, bookCover: src, bookCoverOff: "", bookAuthor: d.fields.bookAuthor || hit.author, bookYear: d.fields.bookYear || hit.year },
+        // v1.2.62: author and category fill themselves when empty (the user can still change them).
+        fields: { ...d.fields, bookCover: src, bookCoverOff: "", bookAuthor: d.fields.bookAuthor || hit.author, bookYear: d.fields.bookYear || hit.year,
+          bookCat: d.fields.bookCat || guessBookCat(hit.subjects, cats) },
       }));
       setHitIndex(index);
     } catch (error) {
@@ -298,11 +570,14 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
               </div>
             </div>
             <div className="field"><span>{en ? "My rating" : "Puanım"}</span><Stars value={rating} onChange={(n) => setField("bookRating", String(n))} /></div>
+            <div className="field book-review-field"><span><Pencil size={14} />{en ? "My notes and review" : "Kendi notlarım ve yorumum"}</span>
+              <MiniRich docKey={`edit-${item?.id || "new"}`} html={reviewHtml(draft)} en={en} minHeight={150} testId="book-review"
+                onChange={(h, t) => setDraft((d) => ({ ...d, body: t, fields: { ...d.fields, bookReviewHtml: h } }))}
+                placeholder={en ? "Write anything: what you thought, quotes… Only you can see this." : "İstediğini yaz: ne düşündün, sevdiğin cümleler… Bunu yalnız sen görürsün."} />
+            </div>
+            <PageNotesEditor value={f.bookPages || ""} onChange={(raw) => setField("bookPages", raw)} />
             <label className="field"><span>{en ? "Description" : "Açıklama"}</span>
               <textarea rows={3} data-testid="book-desc" value={f.bookDesc || ""} onChange={(e) => setField("bookDesc", e.target.value)} placeholder={en ? "What is the book about?" : "Kitap ne anlatıyor?"} />
-            </label>
-            <label className="field"><span>{en ? "My review / notes" : "Yorumum / notlarım"}</span>
-              <textarea rows={5} data-testid="book-review" value={draft.body || ""} onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))} placeholder={en ? "Only you can see this." : "Bunu yalnız sen görürsün."} />
             </label>
             <label className="book-fav-toggle">
               <input type="checkbox" checked={Boolean(draft.favorite || draft.quickAccess)} onChange={(e) => setDraft((d) => ({ ...d, favorite: e.target.checked, quickAccess: e.target.checked }))} />

@@ -57,6 +57,12 @@ export function NotesView(props: Props) {
   const noteCount = noteRows(scoped, false).length;
   const bookCount = noteRows(scoped, true).length;
   const pick = (t: "notes" | "books") => { setTab(t); try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ } };
+  // v1.2.62: «Kitaplar» has its own menu entry; it opens this view on the Books tab.
+  useEffect(() => {
+    const on = (e: Event) => { const t = (e as CustomEvent<string>).detail; if (t === "books" || t === "notes") setTab(t); };
+    window.addEventListener("pm169:notes-tab", on);
+    return () => window.removeEventListener("pm169:notes-tab", on);
+  }, []);
   return (
     <div className="notes-shell">
       <div className="notes-tabs" role="tablist">
@@ -220,7 +226,7 @@ function NotesPane({ labelFor, hidden }: Props) {
             <div key={item.id} role="button" tabIndex={0} className={`note-row ${selectedId === item.id ? "on" : ""}`} data-testid="note-row"
               onClick={() => select(item)} onKeyDown={(e) => { if (e.key === "Enter") select(item); }}>
               <div className="note-row-top">
-                <strong className="note-row-title">{item.data.name}</strong>
+                <strong className={`note-row-title ${item.data.name.trim() ? "" : "untitled"}`}>{item.data.name.trim() || (en ? "Untitled note" : "Başlıksız not")}</strong>
                 <FavStar item={item} accountId={accountId} size={15} />
               </div>
               <span className="muted note-row-preview">{readableNote(item.data.body || "").replace(/\s+/g, " ").slice(0, 140) || Object.entries(item.data.fields).filter(([k, val]) => val && !hidden.has(k)).slice(0, 3).map(([k, val]) => `${labelFor(k)}: ${val}`).join(" · ").slice(0, 140) || (en ? "Empty note" : "Boş not")}</span>

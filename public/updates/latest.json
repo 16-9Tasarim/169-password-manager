@@ -1,13 +1,13 @@
 {
-  "version": "1.2.61",
-  "webBuildId": "v1.2.61-20261228T151837Z",
-  "releaseDate": "2026-12-28",
-  "notesTr": "Yeni Kitaplar sekmesi (kapak otomatik bulunur, açıklama, yorum, puan, düzenlenebilir kategoriler); notlar zenginleşti (metnin içine görsel yapıştır / sürükle, tablo, yazı tipi, notu Favoriler'e taşı, kesik başlıklar düzeldi); tarayıcı eklentisi sadeleşti: uygulama açıkken açık, şifre ya da eşleştirme kodu yok, siteye ait girişleri gösterir, «Ekle» ile giriş ya da not eklenir; eklenti uygulamadan tek tıkla mağazadan kurulur.",
-  "notesEn": "New Books tab (cover found automatically, description, review, rating, editable categories); richer notes (paste / drop pictures into the text, tables, fonts, move a note to Favourites, cut titles fixed); simpler browser extension: on while the app is open, no password or pairing code, shows the site's logins, «Add» saves a login or a note; install it from the app with one click from the store.",
+  "version": "1.2.62",
+  "webBuildId": "v1.2.62-20261229T100242Z",
+  "releaseDate": "2026-12-29",
+  "notesTr": "Kitaplar: kapağa dokununca kitabın tam sayfası açılır (yorumun geniş alanda, sayfa numaralı notlar sayfa sırasıyla); kitap adını yazınca yazar ve kategori kendiliğinden gelir; kartın altına doğrudan not; notlarda kalın, altı çizili ve italik yazı; bir kategoriyi tek dokunuşla Favoriler'e ekle; telefonda «Diğer» menüsünde ayrı Kitaplar; not listesindeki kesik kartlar düzeldi.",
+  "notesEn": "Books: tap a cover for the full book page (your review in a wide box, page-numbered notes in page order); author and category fill themselves from the title; write a note right under the card; bold, underline and italic in book notes; add a whole category to Favourites in one tap; Books has its own entry in the phone «More» menu; cut-off note cards fixed.",
   "windowsX64": {
-    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.61/169-Password-Manager-Setup.zip",
-    "sha256": "77f85b23dd6062057ec118fe295a445b001404098ed65c1fa2b9844624a095ab",
-    "size": 203905989
+    "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
+    "sha256": "a662b89c94dc1677820407dcfb5766bb9c13bebff9a3e1e69229e43b01c89afb",
+    "size": 204233571
   },
   "macArm64Zip": {
     "version": "1.2.61",

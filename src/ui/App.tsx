@@ -3,7 +3,7 @@ import type React from "react";
 
 import { type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
+import { BookOpen, Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
 import { api, ApiError } from "@/client/api";
 import { applyCustom, moveId, navUses, noteNavUse, readNavPrefs, resetNavPrefs, saveNavPrefs, weeklySmartOrder } from "@/client/navOrder";
 import { aesFromRaw, encryptJson, randomBase32, sha256Hex, totpCode } from "@/client/crypto";
@@ -52,6 +52,15 @@ import { openChromeAutofillSettings, openPhoneAutofillSettings, phoneAutofillSta
 import { errorText } from "@/i18n";
 import { DocumentsView } from "@/ui/DocumentsView";
 import { NotesView } from "@/ui/NotesView";
+import { isBook } from "@/client/books";
+
+/** v1.2.62: a book in Favourites / search opens its own book window on the Books tab. */
+function openBook(v: { setView: (view: string) => void }, id: string) {
+  try { window.localStorage.setItem("pm169.notesTab", "books"); window.sessionStorage.setItem("pm169.openBook", id); } catch { /* ignore */ }
+  v.setView("memo");
+  window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: "books" }));
+  window.dispatchEvent(new Event("pm169:open-book"));
+}
 import { ShareLinkModal } from "@/ui/ShareLinkModal";
 import { SnapshotsPanel } from "@/ui/SnapshotsPanel";
 import { CalendarView } from "@/ui/CalendarView";
@@ -163,6 +172,7 @@ const TEMPLATE_LABELS: Record<string, { tr: string; en: string }> = {
 function kindLabel(kind: string, en: boolean): string {
   if (kind === "wifi") return "Wi-Fi";
   if (kind === "expiry") return en ? "Expiry Reminders" : "Süre Hatırlatmaları";
+  if (kind === "book") return en ? "Books" : "Kitaplar";
   const found = KIND_LABELS[kind as Kind];
   return found ? (en ? found.en : found.tr) : kind;
 }
@@ -1147,14 +1157,32 @@ function MobileMore() {
               <div key={g.id}>
                 <div className="more-label">{g.label}</div>
                 <div className="more-grid">
-                  {g.items.map((item) => {
+                  {g.items.flatMap((item) => {
                     const Icon = item.icon;
-                    return (
+                    if (item.id === "memo") {
+                      // v1.2.62: Notes and Books are two entries, so Books is easy to find on the phone.
+                      const tab = (() => { try { return window.localStorage.getItem("pm169.notesTab") === "books" ? "books" : "notes"; } catch { return "notes"; } })();
+                      const go = (t: "notes" | "books") => {
+                        setOpen(false);
+                        try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ }
+                        v.setView("memo");
+                        window.dispatchEvent(new CustomEvent("pm169:notes-tab", { detail: t }));
+                      };
+                      return [
+                        <button type="button" key="memo" className={`more-item ${v.view === "memo" && tab === "notes" ? "on" : ""}`} data-testid="more-memo" onClick={() => go("notes")}>
+                          <Icon /><span>{v.t(item.key)}</span>
+                        </button>,
+                        <button type="button" key="books" className={`more-item ${v.view === "memo" && tab === "books" ? "on" : ""}`} data-testid="more-books" onClick={() => go("books")}>
+                          <BookOpen /><span>{en ? "Books" : "Kitaplar"}</span>
+                        </button>,
+                      ];
+                    }
+                    return [
                       <button type="button" key={item.id} className={`more-item ${v.view === item.id ? "on" : ""}`} data-testid={`more-${item.id}`} onClick={() => { setOpen(false); v.setView(item.id); }}>
                         <Icon />
-                        <span>{item.id === "memo" ? (en ? "Notes and books" : "Notlar ve kitaplar") : v.t(item.key)}</span>
-                      </button>
-                    );
+                        <span>{v.t(item.key)}</span>
+                      </button>,
+                    ];
                   })}
                 </div>
               </div>
@@ -3350,7 +3378,7 @@ function VaultList() {
   const groups = useMemo(() => {
     const map = new Map<string, OpenItem[]>();
     for (const item of sortedItems) {
-      const rawKey = isBm && item.data.kind === "bookmark" ? (bmCatOf(item.data) || (en ? "Uncategorized" : "Kategorisiz")) : item.data.fields.ekipCats || item.data.fields.importedFolder || (v.settings.groupByType ? (isExpiryReminderEntry(item.data) ? "expiry" : isWifiItem(item) ? "wifi" : item.data.kind) : hostOf(item.data.url) || item.data.kind);
+      const rawKey = isBm && item.data.kind === "bookmark" ? (bmCatOf(item.data) || (en ? "Uncategorized" : "Kategorisiz")) : isBook(item.data) ? "book" : item.data.fields.ekipCats || item.data.fields.importedFolder || (v.settings.groupByType ? (isExpiryReminderEntry(item.data) ? "expiry" : isWifiItem(item) ? "wifi" : item.data.kind) : hostOf(item.data.url) || item.data.kind);
       const key = kindLabel(rawKey, en);
       const list = map.get(key) || [];
       list.push(item);
@@ -3612,7 +3640,9 @@ function VaultList() {
                   ? (item.data.fields.expiryCategory ? kindLabel("expiry", en) : kindLabel("expiry", en))
                   : isBank
                     ? (item.data.fields.iban || item.data.fields.bankName || kindLabel("bank", en))
-                    : (login?.user || item.data.fields.ssid || item.data.url || kindLabel(item.data.kind, en));
+                    : isBook(item.data)
+                      ? (item.data.fields.bookAuthor || (en ? "Book" : "Kitap"))
+                      : (login?.user || item.data.fields.ssid || item.data.url || kindLabel(item.data.kind, en));
                 return (
                   <div key={item.id} className={`item ${selectedId === item.id ? "active" : ""} ${pick?.has(item.id) ? "picked" : ""}`} onClickCapture={() => { if (!pick) noteUse(item.id); }} onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }} onContextMenu={(e) => { e.preventDefault(); if (pick && pick.size && !pick.has(item.id)) { const next = new Set(pick); next.add(item.id); setPick(next); } setRowMenu({ item, x: e.clientX, y: e.clientY }); }} onClick={(e) => {
                     // v1.2.16: Ctrl+click adds one record, Shift+click selects a range — then right-click → delete them all.
@@ -3630,8 +3660,9 @@ function VaultList() {
                       return;
                     }
                     anchorRef.current = item.id;
+                    if (isBook(item.data)) { openBook(v, item.id); return; }
                     setSelectedId(item.id);
-                  }} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedId(item.id); }}>
+                  }} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { if (isBook(item.data)) openBook(v, item.id); else setSelectedId(item.id); } }}>
                     {pick ? <span className="pick-box" data-testid="pick-box"><input type="checkbox" readOnly checked={pick.has(item.id)} /></span> : <ItemGlyph item={item} />}
                     <span className="item-meta">
                       <strong>{item.data.name}</strong>
@@ -6042,7 +6073,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.61/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.62/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

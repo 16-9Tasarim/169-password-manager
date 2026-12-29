@@ -206,8 +206,8 @@ check("v1.2.30: e-mail reset works without a custom action URL (temporary passwo
   assert.ok(/verifyResetLink, finishEmailReset/.test(st), "exposed to the UI");
   const app = fs.readFileSync("src/ui/App.tsx", "utf8");
   for (const id of ["reset-link-step", "reset-link-pass", "reset-link-verify", "reset-verified", "reset-link-have"]) assert.ok(app.includes(`data-testid="${id}"`), id);
-  // the new master password still goes through finishEmailReset → applyEmailMasterReset (which replaces the temporary password)
-  assert.ok(/applyEmailMasterReset\(normalized, next\.auth, encPriv\)/.test(st));
+  // the new master password still goes through finishEmailReset → completeReset → applyEmailMasterReset (which replaces the temporary password)
+  assert.ok(/applyEmailMasterReset\(email, next\.auth, encPriv\)/.test(st));
 });
 
 console.log(`v1.2.23 checks: ${passed}/17 passed`);

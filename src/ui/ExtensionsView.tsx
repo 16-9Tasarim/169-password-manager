@@ -295,7 +295,7 @@ export function ExtensionsView() {
       {guide && (
         <div className="modal-back" onClick={() => setGuide(null)}>
           <div className="modal stack" onClick={(event) => event.stopPropagation()}>
-            <h2>{v.t("ext.overlayTitle")}</h2>
+            <div className="modal-head-sticky"><h2 style={{ margin: 0 }}>{v.t("ext.overlayTitle")}</h2><button type="button" className="iconbtn modal-close-btn" aria-label={v.settings.lang === "en" ? "Close" : "Kapat"} onClick={() => setGuide(null)}>×</button></div>
             <p>{v.t("ext.overlay1", { browser: guide.browser })}</p>
             <p>{v.t("ext.overlay2")}</p>
             <code>{guide.path}</code>

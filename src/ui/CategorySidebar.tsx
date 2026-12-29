@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Tag, Trash2 } from "lucide-react";
 import { CATEGORY_COLORS, uid, type Category } from "@/client/types";
 import { useVault } from "@/ui/state";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
 import { catTree, inGroup, isChild, joinCat, leafOf, parentOf } from "@/client/catTree";
 import type { OpenItem } from "@/client/types";
 
@@ -166,11 +167,13 @@ export function CategoryModal({
   const [color, setColor] = useState(existing?.color || "emerald");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // v1.2.64: back, ×, Esc and a click outside save first; only «Vazgeç» throws the changes away.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const now = JSON.stringify([name.trim(), parent, color]);
+  const [start] = useState(now);
+  const dirty = existing ? now !== start && Boolean(name.trim()) : Boolean(name.trim());
+  const closeSaving = () => { if (saving) return; if (dirty) void handleSave(); else onClose(); };
+  useTopEscape(boxRef, closeSaving);
 
   async function handleSave() {
     const leaf = name.replace(/›/g, "-").trim();
@@ -195,17 +198,10 @@ export function CategoryModal({
   }
 
   return (
-    <div className="modal-back" onClick={onClose}>
-      <div className="modal modal-flex cat-modal" data-testid="category-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head-sticky">
-          <strong style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Tag size={16} />
-            {existing ? (en ? "Edit Category" : "Kategoriyi Düzenle") : (en ? "New Category" : "Yeni Kategori")}
-          </strong>
-          <button type="button" className="iconbtn modal-close-btn" aria-label={en ? "Close" : "Kapat"} onClick={onClose}>
-            <X size={17} />
-          </button>
-        </div>
+    <div className="modal-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+      <div className="modal modal-flex cat-modal" data-testid="category-modal">
+        <SaveHead en={en} dirty={dirty} saving={saving} onClose={closeSaving} icon={<Tag size={16} />}
+          title={existing ? (en ? "Edit Category" : "Kategoriyi Düzenle") : (en ? "New Category" : "Yeni Kategori")} />
         <div className="modal-body-scroll">
           {!(existing && !isChild(existing.name) && cats.some((c) => isChild(c.name) && parentOf(c.name) === existing.name)) && (
             <label className="field">

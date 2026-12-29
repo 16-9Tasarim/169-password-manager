@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Copy, ImagePlus, Loader2, Pencil, Plus, Search, Star, StickyNote, Trash2, X } from "lucide-react";
+import { ArrowLeft, BookOpen, Copy, ImagePlus, Loader2, Pencil, Plus, Search, Star, StickyNote, Trash2, X } from "lucide-react";
 import { emptyEntry, type OpenItem } from "@/client/types";
 import { compressNoteImage, imageFilesFrom, NOTE_IMAGES_MAX_TOTAL, noteImagesSize, parseNoteImages, serializeNoteImages } from "@/client/noteImages";
 import { readableNote } from "@/client/rtfText";
@@ -124,7 +124,28 @@ function NotesPane({ labelFor, hidden }: Props) {
     v.setEditor({ email: active.accountId, item: null, draft });
   }
 
-  function select(item: OpenItem) {
+  // v1.2.64: leaving a note (another note, back, another section, the app going to the background) saves it first.
+  const live = useRef({ selected, draftTitle, draftBody, draftHtml, draftTag, images, dirty });
+  live.current = { selected, draftTitle, draftBody, draftHtml, draftTag, images, dirty };
+  const line = useRef<Promise<boolean>>(Promise.resolve(true));
+  const leaving = useRef(false);
+  function flush(): Promise<boolean> { return live.current.dirty && live.current.selected ? saveSelected() : line.current; }
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) void flushRef.current(); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => { document.removeEventListener("visibilitychange", onHide); void flushRef.current(); };
+  }, []);
+  async function closeNote() {
+    if (leaving.current) return;
+    leaving.current = true;
+    try { if (await flush()) setSelectedId(null); } finally { leaving.current = false; }
+  }
+  async function select(item: OpenItem) {
+    if (leaving.current || item.id === selectedId) return;
+    leaving.current = true;
+    try { if (!(await flush())) return; } finally { leaving.current = false; }
     setSelectedId(item.id);
     setDraftTitle(item.data.name);
     const plain = readableNote(item.data.body || item.data.note);
@@ -133,8 +154,6 @@ function NotesPane({ labelFor, hidden }: Props) {
     setDraftTag(item.data.fields.tags || "");
     setImages(parseNoteImages(item.data.fields.noteImages));
     setDirty(false);
-    // v1.2.61: on a phone the note opens under the list, so bring it into view
-    if (window.innerWidth <= 860) window.setTimeout(() => document.querySelector(".notes-editor")?.scrollIntoView({ block: "start" }), 60);
   }
 
   // v1.2.7: paste (Ctrl+V), drop or pick screenshots; saved immediately so nothing is lost.
@@ -188,17 +207,35 @@ function NotesPane({ labelFor, hidden }: Props) {
     }
   }
 
-  async function saveSelected(nextImages: string[] = images) {
-    if (!selected) return;
-    await v.saveItem(selected.accountId, {
-      ...selected.item.data,
-      name: draftTitle.trim() || v.t("notes.untitled"),
-      body: draftBody,
-      note: "",
-      fields: { ...selected.item.data.fields, tags: draftTag, noteImages: serializeNoteImages(nextImages), noteHtml: draftHtml },
-      modifiedAt: new Date().toISOString(),
-    }, selected.item);
-    setDirty(false);
+  // One save at a time: the next one waits until the vault has the previous version, or it would be refused as outdated.
+  function saveSelected(nextImages?: string[]): Promise<boolean> {
+    const id = live.current.selected?.item.id;
+    const run = line.current.then(async () => {
+      const now = live.current;
+      if (!now.selected || now.selected.item.id !== id) return true;
+      const old = now.selected.item;
+      try {
+        const ok = await v.saveItem(now.selected.accountId, {
+          ...old.data,
+          name: now.draftTitle.trim() || v.t("notes.untitled"),
+          body: now.draftBody,
+          note: "",
+          fields: { ...old.data.fields, tags: now.draftTag, noteImages: serializeNoteImages(nextImages || now.images), noteHtml: now.draftHtml },
+          modifiedAt: new Date().toISOString(),
+        }, old);
+        if (!ok) return false;
+      } catch {
+        v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
+        return false;
+      }
+      const cur = live.current;
+      // typed on while it was being saved → still unsaved
+      if (cur.draftTitle === now.draftTitle && cur.draftHtml === now.draftHtml && cur.draftTag === now.draftTag) setDirty(false);
+      for (let i = 0; i < 40 && live.current.selected?.item === old; i += 1) await new Promise((done) => window.setTimeout(done, 25));
+      return true;
+    });
+    line.current = run.then(() => true);
+    return run;
   }
 
   // Ready-made notes (passport, licence …) keep their information in fields: show them here too.
@@ -224,7 +261,7 @@ function NotesPane({ labelFor, hidden }: Props) {
           {!rows.length && <p className="muted">{all.length ? (en ? "No note matches." : "Eşleşen not yok.") : v.t("notes.empty")}</p>}
           {rows.map(({ item, accountId }) => (
             <div key={item.id} role="button" tabIndex={0} className={`note-row ${selectedId === item.id ? "on" : ""}`} data-testid="note-row"
-              onClick={() => select(item)} onKeyDown={(e) => { if (e.key === "Enter") select(item); }}>
+              onClick={() => void select(item)} onKeyDown={(e) => { if (e.key === "Enter") void select(item); }}>
               <div className="note-row-top">
                 <strong className={`note-row-title ${item.data.name.trim() ? "" : "untitled"}`}>{item.data.name.trim() || (en ? "Untitled note" : "Başlıksız not")}</strong>
                 <FavStar item={item} accountId={accountId} size={15} />
@@ -239,7 +276,13 @@ function NotesPane({ labelFor, hidden }: Props) {
           ))}
         </div>
       </section>
-      <section className="notes-editor">
+      <section className={`notes-editor ${selected ? "open" : ""}`}>
+        {selected && (
+          <div className="note-page-bar">
+            <button type="button" className="ghost" data-back="" data-testid="note-back" onClick={() => void closeNote()}><ArrowLeft size={18} />{en ? "Notes" : "Notlar"}</button>
+            <span className="muted">{dirty ? (en ? "Saved when you go back" : "Geri dönünce kaydedilir") : (en ? "Saved" : "Kaydedildi")}</span>
+          </div>
+        )}
         {!selected && (
           <div className="notes-empty-pane">
             <StickyNote size={34} />
@@ -262,7 +305,7 @@ function NotesPane({ labelFor, hidden }: Props) {
               <div className="note-head-actions">
                 <FavStar item={selected.item} accountId={selected.accountId} label />
                 <button className="iconbtn" title={v.t("action.copy")} onClick={() => void v.copySecret(draftBody)}><Copy size={17} /></button>
-                <button className="iconbtn danger" title={v.t("action.delete")} onClick={() => { void v.trashItem(selected.item); setSelectedId(null); }}><Trash2 size={17} /></button>
+                <button className="iconbtn danger" title={v.t("action.delete")} onClick={() => { setDirty(false); void v.trashItem(selected.item); setSelectedId(null); }}><Trash2 size={17} /></button>
               </div>
             </div>
             <input className="note-tags-input" value={draftTag} onChange={(e) => { setDraftTag(e.target.value); setDirty(true); }} placeholder={en ? "Tags, comma separated (work, home …)" : "Etiketler, virgülle ayır (iş, ev …)"} />
@@ -275,7 +318,7 @@ function NotesPane({ labelFor, hidden }: Props) {
                     <button className="iconbtn" title={v.t("action.copy")} onClick={() => void v.copySecret(val)}><Copy size={14} /></button>
                   </div>
                 ))}
-                <button className="ghost small" onClick={() => v.setEditor({ email: selected.accountId, item: selected.item, draft: { ...selected.item.data } })}><Pencil size={14} />{en ? "Edit details" : "Bilgileri düzenle"}</button>
+                <button className="ghost small" onClick={() => void flush().then((ok) => { const row = live.current.selected; if (ok && row) v.setEditor({ email: row.accountId, item: row.item, draft: { ...row.item.data } }); })}><Pencil size={14} />{en ? "Edit details" : "Bilgileri düzenle"}</button>
               </div>
             )}
             <RichNote docKey={selected.item.id} html={draftHtml} en={en} placeholder={en ? "Write here — paste or drop pictures right into the text" : "Buraya yaz — görselleri metnin içine yapıştır ya da sürükle bırak"} onError={(text) => v.setToast({ text, tone: "error" })} onChange={(html, text) => { setDraftHtml(html); setDraftBody(text); setDirty(true); }} />

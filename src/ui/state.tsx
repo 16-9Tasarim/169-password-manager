@@ -215,7 +215,7 @@ type Ctx = {
   logout: (email: string) => Promise<void>;
   deleteAccount: (accountId: string, password: string) => Promise<void>;
   refresh: (email: string) => Promise<void>;
-  saveItem: (email: string, draft: EntryData, existing?: OpenItem | null) => Promise<void>;
+  saveItem: (email: string, draft: EntryData, existing?: OpenItem | null) => Promise<boolean>;
   trashItem: (item: OpenItem) => Promise<void>;
   restoreItem: (item: OpenItem) => Promise<void>;
   copyMove: (item: OpenItem, target: string, move: boolean) => Promise<void>;
@@ -2113,13 +2113,17 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const sessionEmail = (account?.user.email || email).trim().toLowerCase();
       // v1.2.50: shared by every unlock path that cannot reach the server (with or without a saved session).
       let needsCode = false;
+      let offlineSays = "offline_no_copy";
       const openFromOfflineBackup = async (): Promise<boolean> => {
         const localBackup = await readOfflineBackup(sessionEmail).catch(() => null);
         const localSecretKey = await readLocalSecretKey(sessionEmail).catch(() => null);
         if (localBackup && localSecretKey) {
           try {
             // v1.2.48: new backups open with the master password (+ this device's Secret Key)
+            // v1.2.64: a copy is here but this password does not open it → say so instead of «no network»
+            offlineSays = "offline_wrong_master";
             const opened = await openOfflineBackupForUnlock<{ twoFactor?: boolean; items?: { id: string; data: EntryData }[] }>(localBackup, password, localSecretKey);
+            offlineSays = "";
             // v1.2.52: going offline must not skip the 6-digit code on a device that never passed it.
             if (opened.payload?.twoFactor && !isTrusted2faDevice(sessionEmail)) { needsCode = true; return false; }
             const offlineAesKey = await importAes256Key(opened.vaultKeyRaw32);
@@ -2168,6 +2172,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine)) {
           if (await openFromOfflineBackup()) return;
           if (needsCode) throw new ApiError(401, "offline_2fa");
+          if (offlineSays) throw new ApiError(401, offlineSays);
           throw error;
         }
         if (!isSessionMissingCode(code) && code !== "not_found") throw error;
@@ -2181,8 +2186,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         } catch (error) {
           // v1.2.50: the profile came from the local cache but the server is out of reach
           const code = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "generic";
-          if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine) && (await openFromOfflineBackup())) return;
+          const unreachable = isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine);
+          if (unreachable && (await openFromOfflineBackup())) return;
           if (needsCode) throw new ApiError(401, "offline_2fa");
+          if (unreachable && offlineSays) throw new ApiError(401, offlineSays);
           throw error;
         }
         if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
@@ -2208,8 +2215,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const code = vaultErrorCode(error);
         // 100% Offline Unlock fallback: this device's encrypted backup, opened with the master password + Secret Key.
         // v1.2.52: only when the server cannot be reached. A refusal (closed account, changed password) stays a refusal.
-        if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine) && (await openFromOfflineBackup())) return;
+        const unreachable = isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine);
+        if (unreachable && (await openFromOfflineBackup())) return;
         if (needsCode) throw new ApiError(401, "offline_2fa");
+        if (unreachable && offlineSays) throw new ApiError(401, offlineSays);
         if (isProviderMismatchCode(code)) throw new ApiError(401, "google_session_expired");
         throw error;
       }
@@ -2791,9 +2800,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const nextCats = account.cats.filter((c) => c.id !== categoryId);
     await saveCategories(accountId, nextCats, [categoryId]);
     const affected = account.items.filter((item) => !item.deletedAt && item.data.categoryId === categoryId);
-    for (const item of affected) {
-      await saveItem(accountId, { ...item.data, categoryId: null, fields: { ...item.data.fields, catBy: "freed" } }, item).catch(() => undefined);
+    if (!affected.length) return;
+    if (account.source !== "local" || !account.token || !account.privateKey) {
+      for (const item of affected) {
+        await saveItem(accountId, { ...item.data, categoryId: null, fields: { ...item.data.fields, catBy: "freed" } }, item).catch(() => undefined);
+      }
+      return;
     }
+    // v1.2.64: hundreds of records are emptied in one go instead of one after another.
+    await patchMany(findAccount(accountId) || account, affected, (item) => normalizeEntry({ ...item.data, categoryId: null, fields: { ...item.data.fields, catBy: "" }, modifiedAt: new Date().toISOString() }));
   }
 
   /** v1.2.32: employees cannot keep office records in a personal vault (site + user name of an Ekip record). */
@@ -2808,7 +2823,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   // v1.2.59: «quiet» = saved by the Windows passkey manager: an open editor stays open and a failure is thrown
   // (Windows must not tell the site a passkey exists that was never stored).
-  async function saveItem(id: string, draftIn: EntryData, existing?: OpenItem | null, quiet = false) {
+  // v1.2.64: the answer says whether the record is really stored, so a window never closes over unsaved text.
+  // «keepEditor»: a password caught by the extension must not close a window the user is typing in.
+  async function saveItem(id: string, draftIn: EntryData, existing?: OpenItem | null, quiet = false, keepEditor = quiet): Promise<boolean> {
     const account = findAccount(id);
     // v1.2.53: a category chosen by hand (editor, row menu) stays: the automatic tools skip it from now on.
     // A deleted category empties its records without making that an owner choice («catBy: "freed"»).
@@ -2827,16 +2844,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (existing && Boolean(draft.favorite || draft.quickAccess) !== wasStarred && draft.name === existing.data.name && (draft.logins[0]?.pass || "") === (existing.data.logins[0]?.pass || "") && draft.note === existing.data.note && draft.url === existing.data.url) {
         const starred = Boolean(draft.favorite || draft.quickAccess);
         patch(account.accountId, (row) => ({ ...row, items: row.items.map((item) => (item.id === existing.id ? { ...item, data: { ...item.data, favorite: starred, quickAccess: starred } } : item)) }));
-        setEditor(null);
-        return;
+        if (!keepEditor) setEditor(null);
+        return true;
       }
       await saveEkipItem(account.user.email, normalizeEntry({ ...draft, modifiedAt: new Date().toISOString() }), existing);
       await refresh(account.accountId);
-      setEditor(null);
-      return;
+      if (!keepEditor) setEditor(null);
+      return true;
     }
     if (account?.source === "demo") {
-      if (!account.privateKey) return;
+      if (!account.privateKey) return false;
       const demoData = normalizeEntry({ ...draft, modifiedAt: new Date().toISOString() });
       const prevDemo = existing ? primaryLogin(existing.data)?.pass || "" : "";
       const nextDemo = primaryLogin(demoData)?.pass || "";
@@ -2849,10 +2866,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const items = existing ? row.items.map((item) => (item.id === existing.id ? saved : item)) : [...row.items, saved];
         return { ...row, items, sealedItems: items, itemCount: items.filter((item) => !item.deletedAt).length };
       });
-      setEditor(null);
-      return;
+      if (!keepEditor) setEditor(null);
+      return true;
     }
-    if (!account?.token || !account.privateKey) return;
+    if (!account?.token || !account.privateKey) {
+      // v1.2.64: this used to end without a word, and the window closed as if the record had been saved.
+      pushToast({ text: settings.lang === "en" ? "Not saved: this vault is locked. Unlock it and save again." : "Kaydedilemedi: bu kasa kilitli. Kilidi açıp yeniden kaydet.", tone: "error" });
+      return false;
+    }
     try {
       const email = account.user.email;
       const data = normalizeEntry({ ...draft, modifiedAt: new Date().toISOString() });
@@ -2905,10 +2926,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         }
       }
       await refresh(email);
-      if (!quiet) setEditor(null);
+      if (!keepEditor) setEditor(null);
+      return true;
     } catch (error) {
       if (quiet) throw error;
       pushToast({ text: errorText(settings.lang, error instanceof ApiError ? error.code : "generic"), tone: "error" });
+      return false;
     }
   }
 
@@ -3284,7 +3307,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     if (plan.kind === "same") return true;
     if (plan.kind === "none") return false;
-    await saveItem(plan.accountId, plan.data, plan.kind === "update" ? plan.item : null);
+    if (!(await saveItem(plan.accountId, plan.data, plan.kind === "update" ? plan.item : null, false, true))) return false;
     const name = plan.data.name;
     pushToast({ text: plan.kind === "update"
       ? (settings.lang === "en" ? `Updated password for ${name}.` : `${name} şifresi güncellendi.`)
@@ -3357,7 +3380,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       activeId: () => activeRef.current || "",
       lang: () => (langRef.current === "en" ? "en" : "tr"),
       toast: (text, tone) => pushToast({ text, tone }),
-      save: (accountId, data) => saveItemRef.current(accountId, data, null, true),
+      save: async (accountId, data) => { if (!(await saveItemRef.current(accountId, data, null, true))) throw new Error("not_saved"); },
       waitForUnlock: async (signal) => {
         void bridge.passkeyShow?.();
         const locked = accountsRef.current.find((row) => row.source === "local" && row.locked);
@@ -3400,7 +3423,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       draft.body = payload.text || "";
       if (payload.url) draft.url = payload.url;
       void saveItemRef.current(target.accountId, draft, null, true)
-        .then(() => pushToast({ text: settings.lang === "en" ? "Note saved from the browser." : "Tarayıcıdan not kaydedildi.", tone: "ok" }))
+        .then((ok) => ok && pushToast({ text: settings.lang === "en" ? "Note saved from the browser." : "Tarayıcıdan not kaydedildi.", tone: "ok" }))
         .catch(() => pushToast({ text: settings.lang === "en" ? "The note could not be saved." : "Not kaydedilemedi.", tone: "error" }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

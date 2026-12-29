@@ -2974,3 +2974,42 @@ html[data-theme="light"] .reset-wait strong, .light .reset-wait strong { color: 
 [data-theme="light"] .mini-rich-bar { background: #f6f8fa; }
 [data-theme="light"] .mini-rich-btn:hover { background: #e9edf1; }
 .book-card-note.editing .mini-rich { width: 100%; }
+
+/* v1.2.64: add / edit windows — the top bar (back, title, ×) and the bottom bar always stay in view; only the form scrolls */
+.save-head { gap: 10px; }
+.save-head-back { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 38px; padding: 0 12px 0 9px; }
+.save-head-title { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.save-head-title strong { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.save-head-title strong svg { flex: none; color: var(--accent); }
+.save-head-title strong span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-head-title small { font-size: 12px; line-height: 1.3; }
+.save-head-title small:empty { display: none; }
+.save-head-note { color: #fbbf24; }
+html[data-theme="light"] .save-head-note { color: #b45309; }
+.save-head .modal-close-btn { flex: none; width: 38px; height: 38px; }
+.save-head .shot-head { margin: 0; flex: none; }
+.modal.doc-modal { width: min(560px, 100%); }
+.book-editor .book-editor-cover { top: 0; }
+.book-editor .modal-body-scroll, .book-cats-modal .modal-body-scroll { display: block; }
+.book-editor .modal-foot-sticky, .cal-modal .modal-foot-sticky { flex-wrap: wrap; }
+/* the × of the other windows stays in the corner while the window scrolls */
+.modal.stack > .modal-x-float { position: sticky; top: -8px; z-index: 5; justify-self: end; margin: -8px -8px -34px 0; background: var(--panel); }
+.modal-x-float:not(.modal.stack > *) { position: absolute; top: 10px; right: 10px; z-index: 2; }
+.edit-back { grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
+.edit-back > .edit-window { max-height: min(100%, 920px); }
+@media (max-width: 640px) {
+  /* on a phone an add / edit window is the whole screen */
+  .edit-back, html.phone .edit-back { padding: 0; place-items: stretch; }
+  .edit-back > .modal.edit-window { width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+  .edit-window > .save-head { padding: calc(8px + env(safe-area-inset-top)) 10px 8px; }
+  .edit-window > .modal-foot-sticky { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .save-head .shot-head { display: inline-flex; }
+}
+.note-page-bar { display: none; }
+@media (max-width: 860px) {
+  /* on a phone a note opens on its own page, with a way back at the top */
+  .notes-editor.open { position: fixed; inset: 0; z-index: 19; overflow-y: auto; border: 0; border-radius: 0; padding: 0 14px calc(28px + env(safe-area-inset-bottom)); background: var(--panel); overscroll-behavior: contain; }
+  .notes-editor.open .note-page-bar { position: sticky; top: 0; z-index: 8; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 -14px 12px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .note-page-bar .ghost { display: inline-flex; align-items: center; gap: 6px; height: 38px; }
+  .notes-editor:not(.open) { display: none; }
+}

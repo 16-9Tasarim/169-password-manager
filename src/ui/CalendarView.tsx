@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, CalendarDays, CalendarPlus, Clock3, Download, ExternalLink, MapPin, Pencil, Plus, Repeat, Trash2, Upload, X } from "lucide-react";
 import { emptyEntry } from "@/client/types";
 import {
@@ -19,6 +19,7 @@ import {
 import { connectGoogleCalendar, googleClientId, listGoogleEvents, pushGoogleEvent, readGoogleToken } from "@/client/googleCalendar";
 import { sendNativeNotification } from "@/client/notifications";
 import { useVault } from "@/ui/state";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
 import { scopeAccounts } from "@/ui/accountScope";
 
 type EventDraft = {
@@ -188,14 +189,17 @@ export function CalendarView() {
 
   const active = v.accounts.find((account) => account.accountId === v.active && !account.locked) || v.accounts.find((account) => !account.locked);
 
-  useEffect(() => {
-    if (!modalDraft) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { setModalDraft(null); setConfirmDelete(false); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [modalDraft]);
+  // v1.2.64: back, ×, Esc and a click outside save first; only «Vazgeç» throws the changes away.
+  const eventBox = useRef<HTMLDivElement | null>(null);
+  const eventStart = useRef<EventDraft | null>(null);
+  const [eventSaving, setEventSaving] = useState(false);
+  const eventDirty = Boolean(modalDraft && eventStart.current && (modalDraft.itemId
+    ? JSON.stringify(modalDraft) !== JSON.stringify(eventStart.current)
+    : modalDraft.title.trim() || modalDraft.notes.trim() || modalDraft.location.trim()));
+  const discardEvent = () => { setModalDraft(null); setConfirmDelete(false); };
+  const closeEvent = () => { if (!modalDraft || eventSaving) return; if (eventDirty) void saveModalEvent(); else discardEvent(); };
+  useTopEscape(eventBox, closeEvent);
+  function openEvent(draft: EventDraft) { eventStart.current = draft; setModalDraft(draft); }
 
   useEffect(() => {
     const token = readGoogleToken();
@@ -205,7 +209,7 @@ export function CalendarView() {
 
   function openNewForDate(dateStr: string) {
     setConfirmDelete(false);
-    setModalDraft(makeEmptyEventDraft(dateStr));
+    openEvent(makeEmptyEventDraft(dateStr));
   }
 
   function openEditEvent(event: CalendarEvent) {
@@ -213,7 +217,7 @@ export function CalendarView() {
     if (event.kind === "custom" && event.itemId) {
       const found = items.find((row) => row.item.id === event.itemId);
       const baseDate = event.baseDate || found?.item.data.fields.eventDate || event.date;
-      setModalDraft({
+      openEvent({
         itemId: event.itemId,
         accountId: event.accountId || active?.accountId || null,
         title: event.title,
@@ -244,18 +248,21 @@ export function CalendarView() {
   }
 
   async function saveModalEvent() {
-    if (!modalDraft || !modalDraft.title.trim() || !modalDraft.date) return;
+    if (!modalDraft || eventSaving) return;
+    // a cleared date falls back to the day the window was opened for, an empty title gets a plain one: nothing typed is lost
+    const date = modalDraft.date || eventStart.current?.date || selectedDate;
+    const title = modalDraft.title.trim() || modalDraft.notes.trim().split("\n")[0] || (en ? "Untitled event" : "Başlıksız kayıt");
     const targetAccountId = modalDraft.accountId || active?.accountId;
     if (!targetAccountId) return;
     const existingRow = modalDraft.itemId ? items.find((row) => row.item.id === modalDraft.itemId) : null;
     const draft = existingRow ? { ...existingRow.item.data } : emptyEntry("memo");
     draft.template = "calendar";
-    draft.name = modalDraft.title.trim().slice(0, 80);
+    draft.name = title.slice(0, 80);
     draft.body = modalDraft.notes.trim();
     draft.note = modalDraft.notes.trim();
     draft.fields = {
       ...(existingRow?.item.data.fields || {}),
-      eventDate: modalDraft.date,
+      eventDate: date,
       tags: "takvim",
       allDay: modalDraft.allDay ? "true" : "false",
       startTime: modalDraft.allDay ? "" : modalDraft.startTime,
@@ -269,8 +276,16 @@ export function CalendarView() {
       recurrenceCount: modalDraft.recurrence !== "none" && modalDraft.recurrenceEndType === "count" ? String(Math.max(1, Number(modalDraft.recurrenceCount || 1))) : "",
       leadTime: modalDraft.leadTime,
     };
-    await v.saveItem(targetAccountId, draft, existingRow?.item || null);
-    setSelectedDate(modalDraft.date);
+    setEventSaving(true);
+    try {
+      if (!(await v.saveItem(targetAccountId, draft, existingRow?.item || null))) return;
+    } catch {
+      v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
+      return;
+    } finally {
+      setEventSaving(false);
+    }
+    setSelectedDate(date);
     setModalDraft(null);
     setConfirmDelete(false);
     v.setToast({
@@ -458,7 +473,7 @@ export function CalendarView() {
       {ioOpen && (
         <div className="modal-back" data-testid="cal-io-modal" onClick={(e) => { if (e.target === e.currentTarget && !importing) setIoOpen(false); }}>
           <div className="modal stack cal-io" style={{ maxWidth: 620, position: "relative" }}>
-            <button type="button" className="iconbtn modal-close-btn" aria-label={en ? "Close" : "Kapat"} onClick={() => !importing && setIoOpen(false)}><X size={17} /></button>
+            <button type="button" className="iconbtn modal-close-btn modal-x-float" aria-label={en ? "Close" : "Kapat"} onClick={() => !importing && setIoOpen(false)}><X size={17} /></button>
             <h2 style={{ margin: 0 }}>{en ? "Import / Export calendar" : "Takvimi içe / dışa aktar"}</h2>
             <section className="cal-io-box">
               <h3><Upload size={16} />{en ? "Import from another calendar" : "Başka bir takvimden içe aktar"}</h3>
@@ -576,17 +591,11 @@ export function CalendarView() {
       ))}
 
       {modalDraft && (
-        <div className="modal-back" onClick={() => { setModalDraft(null); setConfirmDelete(false); }}>
-          <div className="modal cal-modal" data-testid="cal-event-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>
-                {modalDraft.itemId
-                  ? (en ? "Edit Calendar Event" : "Takvim Kaydını Düzenle")
-                  : (en ? "New Calendar Event" : "Yeni Takvim Kaydı")}
-              </h3>
-              <button type="button" className="iconbtn modal-close-btn" aria-label={en ? "Close" : "Kapat"} onClick={() => { setModalDraft(null); setConfirmDelete(false); }}><X size={17} /></button>
-            </div>
-
+        <div className="modal-back edit-back" ref={eventBox} onClick={(e) => { if (e.target === e.currentTarget) closeEvent(); }}>
+          <div className="modal modal-flex edit-window cal-modal" data-testid="cal-event-modal">
+            <SaveHead en={en} dirty={eventDirty} saving={eventSaving} onClose={closeEvent}
+              title={modalDraft.itemId ? (en ? "Edit Calendar Event" : "Takvim Kaydını Düzenle") : (en ? "New Calendar Event" : "Yeni Takvim Kaydı")} />
+            <div className="modal-body-scroll">
             <div className="form-grid">
               <label className="field form-full">
                 {en ? "Title" : "Başlık"}
@@ -755,21 +764,8 @@ export function CalendarView() {
               </label>
             </div>
 
-            <div className="row" style={{ justifyContent: "space-between", marginTop: 12, flexWrap: "wrap" }}>
-              <div className="row">
-                <button
-                  type="button"
-                  className="primary"
-                  data-testid="cal-modal-save"
-                  disabled={!modalDraft.title.trim() || !modalDraft.date}
-                  onClick={() => void saveModalEvent()}
-                >
-                  {v.t("action.save")}
-                </button>
-                <button type="button" className="ghost" onClick={() => { setModalDraft(null); setConfirmDelete(false); }}>
-                  {v.t("action.cancel")}
-                </button>
-              </div>
+            </div>
+            <div className="modal-foot-sticky">
               {modalDraft.itemId && (
                 confirmDelete ? (
                   <button type="button" className="danger" data-testid="cal-modal-delete-confirm" onClick={() => void deleteModalEvent()}>
@@ -781,6 +777,9 @@ export function CalendarView() {
                   </button>
                 )
               )}
+              <span style={{ flex: 1 }} />
+              <button type="button" className="ghost" onClick={discardEvent}>{v.t("action.cancel")}</button>
+              <button type="button" className="primary" data-testid="cal-modal-save" disabled={eventSaving || !modalDraft.title.trim() || !modalDraft.date} onClick={() => void saveModalEvent()}>{v.t("action.save")}</button>
             </div>
           </div>
         </div>

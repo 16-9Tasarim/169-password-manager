@@ -45,6 +45,8 @@ import { generateNetscapeBookmarksHtml, parseNetscapeBookmarksHtml, type Bookmar
 import { BM_BY, BM_FIELD, bmFixes, BM_SEP, bmCatOf, bmCounts, bmParent, bmSuggestions, inBmCat } from "@/client/bookmarkCats";
 import { DEFAULT_SHORTCUTS, SHORTCUT_META, displayShortcut, findShortcutConflict, formatKeyEvent, loadShortcuts, matchesShortcut, resetShortcuts, saveShortcuts, toElectronAccelerator, type ShortcutAction, type ShortcutMap } from "@/client/shortcuts";
 import { ErrorBoundary } from "@/ui/ErrorBoundary";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
+import { draftNeedsSave, nameOrFallback } from "@/client/editorDraft";
 import { useVault, VaultProvider, vaultErrorCode, type Account } from "@/ui/state";
 import { hasBioWrap } from "@/client/idb";
 import { bioAutoAsked, hasPhoneBio, phoneBioAvailable, phoneKind } from "@/native/phoneBio";
@@ -215,6 +217,8 @@ const TEMPLATE_FIELD_LABELS: Record<string, { tr: string; en: string; placeholde
   keyHint: { tr: "Anahtar Notu", en: "Key Hint" },
   panel: { tr: "Yönetim Paneli URL", en: "Control Panel URL" },
 };
+
+const ON_MAC = typeof navigator !== "undefined" && /Macintosh|Mac OS X/i.test(navigator.userAgent || "") && !/iPhone|iPad/i.test(navigator.userAgent || "");
 
 function defaultDraftForView(view: string): EntryData {
   if (view === "wifi") {
@@ -1151,7 +1155,7 @@ function MobileMore() {
           <div className="modal more-sheet" role="dialog" aria-modal="true" aria-label={title} data-testid="mobile-more-sheet">
             <div className="more-head">
               <h2>{title}</h2>
-              <button type="button" className="iconbtn" aria-label={en ? "Close" : "Kapat"} onClick={() => setOpen(false)}><X /></button>
+              <button type="button" className="iconbtn" data-back="" aria-label={en ? "Close" : "Kapat"} onClick={() => setOpen(false)}><X /></button>
             </div>
             {groups.map((g) => (
               <div key={g.id}>
@@ -2003,11 +2007,10 @@ function ModalCloseBtn({ onClose, testId }: { onClose: () => void; testId?: stri
   return (
     <button
       type="button"
-      className="iconbtn modal-close-btn"
+      className="iconbtn modal-close-btn modal-x-float"
       data-testid={testId || "modal-x-btn"}
       aria-label={en ? "Close" : "Kapat"}
       title={en ? "Close" : "Kapat"}
-      style={{ position: "absolute", top: 10, right: 10, zIndex: 2 }}
       onClick={onClose}
     >
       <X size={17} />
@@ -3173,7 +3176,7 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
       {rename && (
         <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) setRename(null); }}>
           <div className="modal stack" style={{ maxWidth: 420, position: "relative" }}>
-            <ModalCloseBtn onClose={() => setRename(null)} testId="bm-rename-close" />
+            <ModalCloseBtn onClose={() => { const r = rename; setRename(null); if (r.name.trim() && r.name.trim() !== r.cat) void renameCat(r.cat, r.name); }} testId="bm-rename-close" />
             <h2>{en ? "Rename category" : "Kategorinin adını değiştir"}</h2>
             <input autoFocus value={rename.name} onChange={(e) => setRename({ ...rename, name: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && rename.name.trim()) { const r = rename; setRename(null); void renameCat(r.cat, r.name); } }} />
             <div className="row">
@@ -4621,6 +4624,10 @@ function EditorModal() {
   const editor = v.editor!;
   const [draft, setDraft] = useState<EntryData>(editor.draft);
   const editorDocKey = useMemo(() => editor.item?.id || `new-${Date.now()}`, [editor.item?.id]);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const dirty = draftNeedsSave(editor.draft, draft, !editor.item, [v.t("notes.untitled")]);
   const [totp, setTotp] = useState<{ code: string; remain: number } | null>(null);
   const [target, setTarget] = useState(v.accounts.find((a) => a.user.email !== editor.email)?.user.email || "");
   useEffect(() => {
@@ -4640,13 +4647,7 @@ function EditorModal() {
     };
   }, [draft.logins[0]?.totp]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") v.setEditor(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [v]);
+  useTopEscape(boxRef, closeSaving);
 
   const login = draft.logins[0];
   // v1.2.22: the login the Security Dashboard pointed at (by id; the first login when the record has no ids).
@@ -4702,40 +4703,39 @@ function EditorModal() {
                     ? (en ? "e.g. Home Wi-Fi, Office 5G" : "Örn. Ev Wi-Fi, Ofis 5G")
                     : (en ? "e.g. Secure Note, License Info" : "Örn. Güvenli Not, Lisans Bilgisi");
 
+  // v1.2.64: back, ×, Esc and a click outside all save first; only «Vazgeç» throws the changes away.
+  function closeSaving() {
+    if (savingRef.current) return;
+    if (dirty) handleSaveEntry();
+    else v.setEditor(null);
+  }
+
   function handleSaveEntry() {
-    let next = draft;
-    if (draft.kind === "identity" && !draft.name.trim()) {
-      const full = `${draft.fields.firstName || ""} ${draft.fields.lastName || ""}`.trim();
-      if (full) next = { ...draft, name: full };
-    }
+    if (savingRef.current) return; // a second tap must not save the same new record twice
+    let next = { ...draft, name: nameOrFallback(draft, en) };
     if (next.kind === "identity") next = { ...next, fields: cleanIdentityPhones(next.fields) };
     // v1.2.8: a failed save (e.g. office-vault conflict) must be shown, never swallowed.
-    void v.saveItem(editor.email, next, editor.item).catch((error: unknown) => {
+    savingRef.current = true;
+    setSaving(true);
+    void v.saveItem(editor.email, next, editor.item).then((ok) => {
+      if (ok) v.setToast({ text: en ? "Saved" : "Kaydedildi" });
+    }).catch((error: unknown) => {
       const code = error instanceof Error ? error.message : String(error);
       v.setToast({ tone: "error", text: errorText(v.settings.lang, code) });
-    });
+    }).finally(() => { savingRef.current = false; setSaving(false); });
   }
 
   return (
-    <div className="modal-back" onClick={() => v.setEditor(null)}>
-      <div className="modal modal-flex editor-modal" data-testid="editor-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head-sticky">
-          <strong>{editor.item ? (en ? "Edit Entry" : "Kaydı Düzenle") : (en ? "New Entry" : "Yeni Kayıt Ekle")}</strong>
+    <div className="modal-back edit-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+      <div className="modal modal-flex edit-window editor-modal" data-testid="editor-modal">
+        <SaveHead en={en} dirty={dirty} saving={saving} onClose={closeSaving}
+          title={editor.item ? (en ? "Edit Entry" : "Kaydı Düzenle") : (en ? "New Entry" : "Yeni Kayıt Ekle")}>
           {/* v1.2.23: read a screenshot on this device and fill the fields (also by Ctrl+V or drag-and-drop) */}
           <span className="shot-head">
             <ShotFill listen base={editorIsBlank(editor.item, draft) ? null : draft} allowed={editorIsBlank(editor.item, draft) ? [] : shotKindsFor(draft)}
               onApply={(next) => setDraft(editorIsBlank(editor.item, draft) ? { ...next, categoryId: draft.categoryId, folderId: draft.folderId } : next)} />
           </span>
-          <button
-            type="button"
-            className="iconbtn modal-close-btn"
-            data-testid="modal-close-btn"
-            aria-label={en ? "Close" : "Kapat"}
-            onClick={() => v.setEditor(null)}
-          >
-            <X size={17} />
-          </button>
-        </div>
+        </SaveHead>
         <div className="modal-body-scroll">
         {/* v1.2.16: type tabs only for a brand-new record opened from a general list. Opened from «Banka Hesapları»,
             «Wi-Fi» etc. — or editing an existing record — the type is fixed, so nothing can be lost by switching. */}
@@ -5055,7 +5055,7 @@ function EditorModal() {
         </div>
         <div className="modal-foot-sticky" data-testid="editor-modal-footer">
           <button type="button" className="ghost" data-testid="editor-cancel-btn" onClick={() => v.setEditor(null)}>{v.t("action.cancel")}</button>
-          <button type="button" className="primary" data-testid="editor-save-btn" onClick={handleSaveEntry}><Check size={15} />{v.t("action.save")}</button>
+          <button type="button" className="primary" data-testid="editor-save-btn" disabled={saving} onClick={handleSaveEntry}><Check size={15} />{v.t("action.save")}</button>
         </div>
       </div>
     </div>
@@ -5788,7 +5788,7 @@ function SettingsView() {
 
             <div className="set-row">
               <div className="set-row-info">
-                <strong>{en ? "Start silently in system tray with Windows" : "Windows açılışında tepside sessiz başlat"}</strong>
+                <strong>{ON_MAC ? (en ? "Start quietly in the menu bar when the Mac starts" : "Mac açılınca menü çubuğunda sessiz başlat") : (en ? "Start silently in system tray with Windows" : "Windows açılışında tepside sessiz başlat")}</strong>
                 <span>{en ? "Launches minimized in the background without popping up a window until you click the tray or browser icon." : "Bilgisayar açıldığında pencere çıkarmadan sistem tepsisinde sessizce hazır bekler."}</span>
               </div>
               <ToggleSwitch
@@ -6073,7 +6073,7 @@ function AccountPanel({ account }: { account: Account }) {
   );
 }
 
-const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.62/169-Password-Manager-mac-arm64.dmg";
+const MAC_DMG_URL = "https://github.com/your-org/your-releases-repo/releases/download/v1.2.64/169-Password-Manager-mac-arm64.dmg";
 
 function EcoView() {
   const v = useVault();

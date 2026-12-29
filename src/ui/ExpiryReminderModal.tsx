@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Check, Clock3, Trash2, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Check, Clock3, Trash2 } from "lucide-react";
 import { emptyEntry, EXPIRY_CATEGORIES, type OpenItem } from "@/client/types";
 import { useVault } from "@/ui/state";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
 
 const REMIND_OPTIONS = [
   { days: "30", tr: "30 gün önce", en: "30 days before" },
@@ -37,17 +38,22 @@ export function ExpiryReminderModal() {
   const [note, setNote] = useState(existing?.data.note || "");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") v.setExpiryEditor(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [v]);
+  const canSave = title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(expiresOn);
+  // v1.2.64: back, ×, Esc and a click outside save first; only «Vazgeç» throws the changes away.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [missing, setMissing] = useState(false);
+  const now = JSON.stringify([title.trim(), category, expiresOn, remindDays, recurrence, url.trim(), note.trim()]);
+  const [start] = useState(now);
+  const dirty = existing ? now !== start : Boolean(title.trim() || expiresOn || url.trim() || note.trim());
+  const closeSaving = () => {
+    if (saving) return;
+    if (!dirty) { v.setExpiryEditor(null); return; }
+    if (!canSave) { setMissing(true); return; }
+    void handleSave();
+  };
+  useTopEscape(boxRef, closeSaving);
 
   if (!editor) return null;
-
-  const canSave = title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(expiresOn);
 
   async function handleSave() {
     if (!editor || !canSave || saving) return;
@@ -66,9 +72,11 @@ export function ExpiryReminderModal() {
         remindDaysBefore: remindDays,
         recurrence,
       };
-      await v.saveItem(editor.email, base, existing);
+      if (!(await v.saveItem(editor.email, base, existing))) return;
       v.setExpiryEditor(null);
       v.setToast({ text: en ? "Expiry reminder saved" : "Süre hatırlatması kaydedildi" });
+    } catch {
+      v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
     } finally {
       setSaving(false);
     }
@@ -87,25 +95,11 @@ export function ExpiryReminderModal() {
   }
 
   return (
-    <div className="modal-back" onClick={() => v.setExpiryEditor(null)}>
-      <div className="modal modal-flex expiry-modal" data-testid="expiry-reminder-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head-sticky">
-          <strong style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Clock3 size={17} />
-            {existing
-              ? (en ? "Edit Expiry Reminder" : "Süre Hatırlatmasını Düzenle")
-              : (en ? "New Expiry Reminder" : "Yeni Süre Hatırlatması")}
-          </strong>
-          <button
-            type="button"
-            className="iconbtn modal-close-btn"
-            data-testid="expiry-modal-close-btn"
-            aria-label={en ? "Close" : "Kapat"}
-            onClick={() => v.setExpiryEditor(null)}
-          >
-            <X size={17} />
-          </button>
-        </div>
+    <div className="modal-back edit-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+      <div className="modal modal-flex edit-window expiry-modal" data-testid="expiry-reminder-modal">
+        <SaveHead en={en} dirty={dirty} saving={saving} onClose={closeSaving} closeTestId="expiry-modal-close-btn" icon={<Clock3 size={17} />}
+          title={existing ? (en ? "Edit Expiry Reminder" : "Süre Hatırlatmasını Düzenle") : (en ? "New Expiry Reminder" : "Yeni Süre Hatırlatması")}
+          note={missing && !canSave ? (!title.trim() ? (en ? "Write a title to save it" : "Kaydetmek için başlık yaz") : (en ? "Pick the expiry date to save it" : "Kaydetmek için bitiş tarihini seç")) : undefined} />
 
         <div className="modal-body-scroll">
           <div className="form-grid">

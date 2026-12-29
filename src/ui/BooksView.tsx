@@ -15,6 +15,8 @@ import {
 import { useVault } from "@/ui/state";
 import { AccountTag, scopeAccounts } from "@/ui/accountScope";
 import { FavStar, isFav, noteRows } from "@/ui/noteShared";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
+import { draftNeedsSave } from "@/client/editorDraft";
 
 const COVER_BUDGET = 110_000;
 
@@ -348,7 +350,7 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
     setState("saving");
     try {
       seen.current = { body: r, pages: cleanPages };
-      await v.saveItem(accountId, { ...cur.data, body: htmlToText(r), fields: { ...cur.data.fields, bookReviewHtml: r, bookPages: cleanPages }, modifiedAt: new Date().toISOString() }, cur);
+      if (!(await v.saveItem(accountId, { ...cur.data, body: htmlToText(r), fields: { ...cur.data.fields, bookReviewHtml: r, bookPages: cleanPages }, modifiedAt: new Date().toISOString() }, cur))) { setState(""); return; }
       setState((await arrived(cur)) ? "saved" : "");
     } catch {
       setState("");
@@ -378,7 +380,7 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
   return createPortal(
     <div className="book-page" role="dialog" aria-modal="true" aria-label={d.name} data-testid="book-page">
       <div className="book-page-bar">
-        <button type="button" className="ghost" data-testid="book-page-back" onClick={close}><ArrowLeft size={18} />{en ? "Books" : "Kitaplar"}</button>
+        <button type="button" className="ghost" data-back="" data-testid="book-page-back" onClick={close}><ArrowLeft size={18} />{en ? "Books" : "Kitaplar"}</button>
         <span className="book-page-state muted">{state === "saving" ? (en ? "Saving…" : "Kaydediliyor…") : state === "saved" ? (en ? "Saved" : "Kaydedildi") : ""}</span>
         <FavStar item={item} accountId={accountId} size={17} />
         <button type="button" className="ghost" data-testid="book-page-edit" onClick={() => void flush().then(() => onEdit(latest.current.item))}><Pencil size={16} />{en ? "Edit" : "Düzenle"}</button>
@@ -429,16 +431,21 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
   const [coverMsg, setCoverMsg] = useState("");
   const [newCat, setNewCat] = useState("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [start] = useState(draft);
+  const dirty = draftNeedsSave(start, draft, !item);
+  const [needName, setNeedName] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const f = draft.fields;
   const setField = (k: string, val: string) => setDraft((d) => ({ ...d, fields: { ...d.fields, [k]: val } }));
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("keydown", onKey); abortRef.current?.abort(); };
-  }, [onClose]);
+  // v1.2.64: back, ×, Esc and a click outside save first; only «Vazgeç» throws the changes away.
+  const closeSaving = () => { if (savingRef.current) return; if (dirty) void save(); else onClose(); };
+  useTopEscape(boxRef, closeSaving);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   async function useHit(list: CoverHit[], index: number) {
     const hit = list[index];
@@ -509,27 +516,29 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
   }
 
   async function save() {
-    if (!draft.name.trim()) { setCoverMsg(en ? "Write the book's name." : "Kitabın adını yaz."); return; }
+    if (savingRef.current) return;
+    if (!draft.name.trim()) { setNeedName(true); titleRef.current?.focus(); titleRef.current?.scrollIntoView({ block: "center" }); return; }
+    savingRef.current = true;
     setSaving(true);
     try {
-      await v.saveItem(accountId, { ...draft, name: draft.name.trim(), modifiedAt: new Date().toISOString() }, item);
+      if (!(await v.saveItem(accountId, { ...draft, name: draft.name.trim(), modifiedAt: new Date().toISOString() }, item))) return;
       v.setToast({ text: item ? (en ? "Book saved" : "Kitap kaydedildi") : (en ? "Book added" : "Kitap eklendi") });
       onClose();
     } catch {
       v.setToast({ tone: "error", text: en ? "Could not be saved." : "Kaydedilemedi." });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   const rating = bookRating(draft);
   return (
-    <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal book-editor" data-testid="book-editor" role="dialog" aria-label={en ? "Book" : "Kitap"}>
-        <div className="modal-head-sticky">
-          <h2 style={{ margin: 0 }}>{item ? (en ? "Book" : "Kitap") : (en ? "New book" : "Yeni kitap")}</h2>
-          <button type="button" className="iconbtn modal-close-btn" aria-label={en ? "Close" : "Kapat"} onClick={onClose}>×</button>
-        </div>
+    <div className="modal-back edit-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+      <div className="modal modal-flex edit-window book-editor" data-testid="book-editor" role="dialog" aria-label={en ? "Book" : "Kitap"}>
+        <SaveHead en={en} dirty={dirty} saving={saving} onClose={closeSaving} title={item ? (en ? "Book" : "Kitap") : (en ? "New book" : "Yeni kitap")}
+          note={needName && !draft.name.trim() ? (en ? "Write the book's name to save it" : "Kaydetmek için kitabın adını yaz") : undefined} />
+        <div className="modal-body-scroll">
         <div className="book-editor-grid">
           <div className="book-editor-cover">
             <div className="book-editor-cover-box">
@@ -548,7 +557,7 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
           </div>
           <div className="stack book-editor-fields">
             <label className="field"><span>{en ? "Book name" : "Kitabın adı"}</span>
-              <input autoFocus data-testid="book-title" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder={en ? "e.g. Madonna in a Fur Coat" : "örn. Kürk Mantolu Madonna"} />
+              <input ref={titleRef} autoFocus data-testid="book-title" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} placeholder={en ? "e.g. Madonna in a Fur Coat" : "örn. Kürk Mantolu Madonna"} />
             </label>
             <label className="field"><span>{en ? "Author" : "Yazar"}</span>
               <input data-testid="book-author" value={f.bookAuthor || ""} onChange={(e) => setField("bookAuthor", e.target.value)} />
@@ -585,7 +594,8 @@ function BookEditor({ item, accountId, cats, onAddCat, onClose }: { item: OpenIt
             </label>
           </div>
         </div>
-        <div className="row book-editor-foot">
+        </div>
+        <div className="modal-foot-sticky">
           {item && <button type="button" className="danger" onClick={() => { void v.trashItem(item); onClose(); }}><Trash2 />{en ? "Delete" : "Sil"}</button>}
           <span style={{ flex: 1 }} />
           <button type="button" className="ghost" onClick={onClose}>{en ? "Cancel" : "Vazgeç"}</button>
@@ -603,8 +613,16 @@ function BookCatsModal({ cats, counts, books, onSave, onClose }: { cats: string[
   const [add, setAdd] = useState("");
   const [busy, setBusy] = useState(false);
   const [removed, setRemoved] = useState<string[]>([]);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const busyRef = useRef(false);
+  const pendingAdd = cleanCat(add);
+  const dirty = Boolean(pendingAdd) || removed.length > 0 || list.length !== cats.length || list.some((r) => cleanCat(r.to) !== r.from && Boolean(cleanCat(r.to)));
+  const closeSaving = () => { if (busyRef.current) return; if (dirty) void apply(); else onClose(); };
+  useTopEscape(boxRef, closeSaving);
 
   async function apply() {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const byAccount = new Map<string, { id: string; fields: Record<string, string> }[]>();
@@ -618,22 +636,22 @@ function BookCatsModal({ cats, counts, books, onSave, onClose }: { cats: string[
       for (const r of removed) push(r, "");
       for (const [acc, changes] of byAccount) await v.bulkSetFields(acc, changes);
       const next: string[] = [];
-      for (const r of list) { const c = cleanCat(r.to); if (c && !next.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) next.push(c); }
+      // a name typed in the «new» box counts too, even if «Ekle» was not pressed; a name wiped empty keeps its old one
+      for (const r of [...list, ...(pendingAdd ? [{ from: pendingAdd, to: pendingAdd }] : [])]) { const c = cleanCat(r.to) || r.from; if (c && !next.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) next.push(c); }
       onSave(next);
       v.setToast({ text: en ? "Categories saved" : "Kategoriler kaydedildi" });
       onClose();
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <div className="modal-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal book-cats-modal" data-testid="book-cats-modal" role="dialog">
-        <div className="modal-head-sticky">
-          <h2 style={{ margin: 0 }}>{en ? "Book categories" : "Kitap kategorileri"}</h2>
-          <button type="button" className="iconbtn modal-close-btn" aria-label={en ? "Close" : "Kapat"} onClick={onClose}>×</button>
-        </div>
+    <div className="modal-back edit-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+      <div className="modal modal-flex edit-window book-cats-modal" data-testid="book-cats-modal" role="dialog">
+        <SaveHead en={en} dirty={dirty} saving={busy} onClose={closeSaving} title={en ? "Book categories" : "Kitap kategorileri"} />
+        <div className="modal-body-scroll">
         <p className="muted small" style={{ marginTop: 0 }}>{en ? "Rename a category to move its books with it. Deleting a category keeps the books (they become uncategorised)." : "Adını değiştirdiğin kategorinin kitapları da onunla gider. Silinen kategorinin kitapları silinmez, kategorisiz kalır."}</p>
         <div className="book-cats-list">
           {list.map((r, i) => (
@@ -651,7 +669,8 @@ function BookCatsModal({ cats, counts, books, onSave, onClose }: { cats: string[
             <button type="button" className="ghost small" disabled={!cleanCat(add)} onClick={() => { const c = cleanCat(add); if (c) { setList((l) => [...l, { from: c, to: c }]); setAdd(""); } }}>{en ? "Add" : "Ekle"}</button>
           </div>
         </div>
-        <div className="row book-editor-foot">
+        </div>
+        <div className="modal-foot-sticky">
           <span style={{ flex: 1 }} />
           <button type="button" className="ghost" onClick={onClose}>{en ? "Cancel" : "Vazgeç"}</button>
           <button type="button" className="primary" data-testid="book-cats-save" disabled={busy} onClick={() => void apply()}>{busy ? <Loader2 className="spin" /> : <Check />}{en ? "Save" : "Kaydet"}</button>

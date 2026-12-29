@@ -609,7 +609,7 @@ function RotatePasswordModal({ item, owner, loginId = "", rowKey = "", onClose }
   return (
     <div className="modal-back" onClick={() => !saving && onClose()}>
       <div className="modal stack" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <div className="modal-head-sticky">
           <div className="row" style={{ gap: 10, alignItems: "center" }}>
             <span className="badge-icon personal"><KeyRound size={16} /></span>
             <div>
@@ -617,7 +617,7 @@ function RotatePasswordModal({ item, owner, loginId = "", rowKey = "", onClose }
               <small className="muted">{item.data.name}</small>
             </div>
           </div>
-          <button className="iconbtn" onClick={() => !saving && onClose()}><X size={16} /></button>
+          <button className="iconbtn modal-close-btn" onClick={() => !saving && onClose()}><X size={16} /></button>
         </div>
 
         <div style={{ padding: "12px 14px", borderRadius: 10, background: "#161b22", border: "1px solid rgba(16,185,129,0.28)", display: "grid", gap: 8 }}>

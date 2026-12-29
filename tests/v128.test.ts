@@ -36,7 +36,7 @@ async function main() {
     assert.ok(src.includes("updatedAt: tsIso(data.updatedAt)"), "load time is remembered");
     const i18n = read("src/i18n.ts");
     assert.ok(i18n.includes('"err.ekip_conflict"') && i18n.includes('"err.ekip_gone"'));
-    assert.ok(read("src/ui/App.tsx").includes("void v.saveItem(editor.email, next, editor.item).catch("), "editor shows save errors");
+    assert.ok(/void v\.saveItem\(editor\.email, next, editor\.item\)\.then\([\s\S]{0,120}?\}\)\.catch\(/.test(read("src/ui/App.tsx")), "editor shows save errors");
   });
 
   await check("Wider list on desktop; chips wrap (no cut chips / scrollbar); detail placeholder present", () => {

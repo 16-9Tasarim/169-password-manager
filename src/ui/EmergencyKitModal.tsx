@@ -40,7 +40,7 @@ export function EmergencyKitModal({
   return (
     <div className="modal-back" data-testid="emergency-kit-modal">
       <div className="modal stack" style={{ maxWidth: 600, gap: 14 }}>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <div className="modal-head-sticky">
           <div className="row" style={{ gap: 10 }}>
             <span className="badge-icon personal"><ShieldCheck size={18} strokeWidth={1.75} /></span>
             <div>

@@ -1,10 +1,12 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, Download, Edit3, Eye, FileCheck2, FileText, Plus, Shield, Trash2, Upload, X } from "lucide-react";
 import { documentExpiryStatus } from "@/client/calendar";
 import { b64, b64d } from "@/client/crypto";
 import { emptyEntry, type EntryData, type OpenItem } from "@/client/types";
 import { useVault } from "@/ui/state";
+import { SaveHead, useTopEscape } from "@/ui/SaveHead";
+import { draftNeedsSave, nameOrFallback } from "@/client/editorDraft";
 import { AccountTag, scopeAccounts } from "@/ui/accountScope";
 
 const MAX_FILE_BYTES = 700 * 1024;
@@ -76,11 +78,13 @@ export function DocumentsView() {
     // v1.2.17: open with the tab you are on (Diğer → Diğer), not always «Pasaport».
     draft.fields = { docType: filter === "all" ? "other" : filter, docNumber: "", issuer: "", expiresOn: "" };
     setFileError("");
+    start.current = draft;
     setEditing({ item: null, accountId: activeAccount.accountId, draft });
   }
 
   function startEdit(item: OpenItem, accountId: string) {
     setFileError("");
+    start.current = item.data;
     setEditing({ item, accountId, draft: { ...item.data, fields: { ...item.data.fields } } });
   }
 
@@ -116,19 +120,26 @@ export function DocumentsView() {
 
   async function saveDoc() {
     if (!editing || saving) return;
-    if (!editing.draft.name.trim()) {
-      v.setToast({ text: L("Belge başlığı gerekli.", "Document title is required."), tone: "error" });
-      return;
-    }
+    const typeName = categoryLabel(editing.draft.fields.docType || "other", editing.draft.fields.docTypeName);
+    const name = editing.draft.name.trim() || editing.draft.fields.fileName?.trim() ? nameOrFallback(editing.draft, en) : typeName;
     setSaving(true);
     try {
-      await v.saveItem(editing.accountId, editing.draft, editing.item);
+      if (!(await v.saveItem(editing.accountId, { ...editing.draft, name }, editing.item))) return;
       setEditing(null);
       v.setToast({ text: L("Şifreli belge kaydedildi.", "Encrypted document saved."), tone: "ok" });
+    } catch {
+      v.setToast({ text: L("Kaydedilemedi.", "Could not be saved."), tone: "error" });
     } finally {
       setSaving(false);
     }
   }
+
+  // v1.2.64: back, ×, Esc and a click outside save first; only «Vazgeç» throws the changes away.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const start = useRef<EntryData | null>(null);
+  const dirty = Boolean(editing && start.current && draftNeedsSave(start.current, editing.draft, !editing.item));
+  const closeSaving = () => { if (!editing || saving) return; if (dirty) void saveDoc(); else setEditing(null); };
+  useTopEscape(boxRef, closeSaving);
 
   function downloadFile(item: OpenItem) {
     const dataB64 = item.data.fields.fileDataB64;
@@ -321,12 +332,10 @@ export function DocumentsView() {
       )}
 
       {editing && (
-        <div className="modal-back" onClick={() => !saving && setEditing(null)}>
-          <div className="modal stack" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>{editing.item ? L("Belgeyi Düzenle", "Edit Document") : L("Yeni Şifreli Belge", "New Encrypted Document")}</h3>
-              <button className="iconbtn" onClick={() => !saving && setEditing(null)}><X size={16} /></button>
-            </div>
+        <div className="modal-back edit-back" ref={boxRef} onClick={(e) => { if (e.target === e.currentTarget) closeSaving(); }}>
+          <div className="modal modal-flex edit-window doc-modal" data-testid="doc-editor">
+            <SaveHead en={en} dirty={dirty} saving={saving} onClose={closeSaving} title={editing.item ? L("Belgeyi Düzenle", "Edit Document") : L("Yeni Şifreli Belge", "New Encrypted Document")} />
+            <div className="modal-body-scroll">
 
             <label className="field">
               {L("Kategori", "Category")}
@@ -423,8 +432,9 @@ export function DocumentsView() {
               {fileError && <small style={{ color: "#f87171" }}>{fileError}</small>}
             </div>
 
-            <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-              <button className="ghost" onClick={() => setEditing(null)} disabled={saving}>{L("İptal", "Cancel")}</button>
+            </div>
+            <div className="modal-foot-sticky">
+              <button className="ghost" onClick={() => setEditing(null)} disabled={saving}>{L("Vazgeç", "Cancel")}</button>
               <button className="primary" onClick={() => void saveDoc()} disabled={saving}>
                 {saving ? L("Kaydediliyor...", "Saving...") : L("Şifrele & Kaydet", "Encrypt & Save")}
               </button>
@@ -436,9 +446,9 @@ export function DocumentsView() {
       {preview && (
         <div className="modal-back" onClick={closePreview}>
           <div className="modal stack" style={{ maxWidth: 720, maxHeight: "88vh" }} onClick={(e) => e.stopPropagation()}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div className="modal-head-sticky">
               <strong>{preview.name}</strong>
-              <button className="iconbtn" onClick={closePreview}><X size={16} /></button>
+              <button className="iconbtn modal-close-btn" aria-label={L("Kapat", "Close")} onClick={closePreview}><X size={16} /></button>
             </div>
             {preview.text !== undefined ? (
               <pre style={{ maxHeight: "65vh", overflow: "auto", background: "#0b0d10", padding: 14, borderRadius: 10, fontSize: 12.5, whiteSpace: "pre-wrap" }}>{preview.text}</pre>

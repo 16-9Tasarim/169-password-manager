@@ -70,7 +70,7 @@ export function ShareLinkModal({ item, accountEmail, onClose }: { item: OpenItem
   return (
     <div className="modal-back" onClick={onClose}>
       <div className="modal stack" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+        <div className="modal-head-sticky">
           <div className="row" style={{ gap: 10, alignItems: "center" }}>
             <span className="badge-icon personal"><Share2 size={16} /></span>
             <div>
@@ -78,7 +78,7 @@ export function ShareLinkModal({ item, accountEmail, onClose }: { item: OpenItem
               <small className="muted">{item.data.name}</small>
             </div>
           </div>
-          <button className="iconbtn" onClick={onClose} aria-label={L("Kapat", "Close")}><X size={16} /></button>
+          <button className="iconbtn modal-close-btn" onClick={onClose} aria-label={L("Kapat", "Close")}><X size={16} /></button>
         </div>
 
         <p className="muted" style={{ fontSize: 13, margin: 0 }}>

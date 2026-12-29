@@ -260,12 +260,12 @@ export function SnapshotsPanel() {
       {activeSnap && (
         <div className="modal-back" onClick={() => !restoring && setActiveSnap(null)}>
           <div className="modal stack" style={{ maxWidth: 740, maxHeight: "86vh", overflow: "auto" }} onClick={(e) => e.stopPropagation()}>
-            <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <div className="modal-head-sticky">
               <div>
                 <h3 style={{ margin: 0 }}>{L("Sabitlenmiş Yedek Karşılaştırması", "Pinned Backup Diff & Restore")}</h3>
                 <small className="muted">{activeSnap.record.label} · {activeSnap.payload.entries.length} {L("kayıt", "items")}</small>
               </div>
-              <button className="iconbtn" onClick={() => !restoring && setActiveSnap(null)}><X size={16} /></button>
+              <button className="iconbtn modal-close-btn" onClick={() => !restoring && setActiveSnap(null)}><X size={16} /></button>
             </div>
 
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>

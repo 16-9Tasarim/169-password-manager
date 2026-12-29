@@ -1,6 +1,8 @@
 "use client";
 import type React from "react";
 
+import { backToAppUrl } from "@/client/backToApp";
+import { isPhoneApp } from "@/native/googleSignIn";
 import { readResetProgress } from "@/client/resetProgress";
 import { Fragment, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -2374,6 +2376,7 @@ function ResetModal() {
     setConfirm("");
   }, [offer?.email, offer?.oobCode, offer?.verified, offer?.fromLink]);
   if (!offer) return null;
+  const toApp = offer.fromLink && !verified ? backToAppUrl(navigator.userAgent, isPhoneApp(), `${window.location.origin}/?emailReset=1&email=${encodeURIComponent(offer.email)}`) : null;
   return (
     // v1.2.28: always above the lock screen / «Kasanı aç» card (z 40) — it opened behind it on the Mac and could not be used
     <div className="modal-back key-top-back" data-testid="reset-modal" onClick={(e) => { if (e.target === e.currentTarget) v.clearReset(); }}>
@@ -2389,7 +2392,9 @@ function ResetModal() {
         {!verified && !linkStep && <button type="button" className="link-btn" data-testid="reset-link-have" onClick={() => setLinkStep(true)}>{v.t("auth.resetLinkHave")}</button>}
         {!verified && linkStep && (
           <div className="reset-link-step stack" data-testid="reset-link-step">
-            <p className="muted">{v.t(offer.fromLink ? "auth.resetBack" : "auth.resetSentSteps")}</p>
+            {toApp && <p className="muted">{v.t("auth.resetToAppHint")}</p>}
+            {toApp && <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} data-testid="reset-to-app" href={toApp}>{v.t("auth.resetToApp")}</a>}
+            <p className="muted">{v.t(toApp ? "auth.resetHere" : offer.fromLink ? "auth.resetBack" : "auth.resetSentSteps")}</p>
             <IconField icon={<KeyRound size={14} strokeWidth={1.75} />} label={v.t("auth.resetLinkPass")}>
               <input type="password" data-testid="reset-link-pass" value={linkPass} onChange={(e) => setLinkPass(e.target.value)} autoComplete="off"
                 onKeyDown={(e) => { if (e.key === "Enter" && linkPass) void v.verifyResetLink(email, linkPass).then((next) => { setEmail(next); setVerified(true); setLinkPass(""); }).catch(() => undefined); }} />

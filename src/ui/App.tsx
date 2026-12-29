@@ -1,6 +1,7 @@
 "use client";
 import type React from "react";
 
+import { readResetProgress } from "@/client/resetProgress";
 import { Fragment, type ReactNode, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BookOpen, Type, Wand2, GripVertical, ChevronRight, ChevronDown, ChevronUp, ArrowDownAZ, AppWindow, ArrowLeft, Bookmark, Building2, CalendarDays, Check, Clock3, Cloud, Copy, CreditCard, Database, Download, ExternalLink, Eye, EyeOff, Fingerprint, Globe, History, KeyRound, Keyboard, Landmark, LayoutGrid, LifeBuoy, Link2, Loader2, Lock, Mail, Monitor, MonitorSmartphone, NotebookPen, Pencil, Plus, Puzzle, ScrollText, Search, Settings, Send, Share2, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Star, FileCheck2, StickyNote, Tag, CheckSquare, MoreHorizontal, Unlock, LogOut, Trash2, Upload, User, Users, Wifi, X, QrCode, Repeat, Ticket } from "lucide-react";
@@ -1565,6 +1566,8 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
   const vaultAccounts = accounts.filter((row) => row.source !== "ekip");
   const selected = accounts.find((row) => row.accountId === selectedId) || vaultAccounts.find((row) => row.accountId === v.active) || vaultAccounts[0] || accounts[0];
   const selectedKey = selected?.accountId || "";
+  // v1.2.67: a reset that is not finished yet says here what to do next (the app may have been closed since)
+  const resetProgress = selected && selected.source !== "ekip" ? readResetProgress(selected.user.email) : null;
   useEffect(() => {
     window.desktopBridge?.onFocusUnlock?.(() => {
       window.setTimeout(() => passInputRef.current?.focus(), 60);
@@ -1744,6 +1747,18 @@ function LockedVaultScreen({ onAdd, onUnlock, onBeforeUnlock }: { onAdd: () => v
         )}
         {selected && selected.source === "ekip" && (
           <button type="button" className="primary" onClick={() => onUnlock(selected.accountId)}><Lock />{v.t("action.unlock")}</button>
+        )}
+        {resetProgress && selected && (
+          <div className="lock-bio-msg" role="status" data-testid="reset-pending">
+            {resetProgress.stage === "mail"
+              ? v.t("auth.resetUnfinished")
+              : Date.now() < (resetProgress.waitUntil || 0)
+                ? v.t("auth.resetSavedUntil", { time: new Date(resetProgress.waitUntil || 0).toLocaleTimeString(en ? "en-GB" : "tr-TR", { hour: "2-digit", minute: "2-digit" }) })
+                : v.t("auth.resetSavedReady")}
+            {resetProgress.stage === "mail" && (
+              <button type="button" className="ghost" data-testid="reset-continue" style={{ marginTop: 8, width: "100%" }} onClick={() => v.openReset(selected.user.email, true)}>{v.t("auth.resetContinue")}</button>
+            )}
+          </div>
         )}
         {selected && selected.source !== "ekip" && (
           <form className="stack lock-form" onSubmit={(event) => { event.preventDefault(); void unlock(); }}>
@@ -2348,12 +2363,15 @@ function ResetModal() {
     return () => window.clearInterval(timer);
   }, [waitUntil]);
   const waiting = Boolean(waitUntil && now < waitUntil);
+  const saved = Boolean(offer?.saved);
   const left = Math.max(0, waitUntil - now);
   const leftText = `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}`;
   useEffect(() => {
     setEmail(offer?.email || "");
     setVerified(Boolean(offer?.oobCode || offer?.verified));
     if (offer?.fromLink) setLinkStep(true);
+    setPassword("");
+    setConfirm("");
   }, [offer?.email, offer?.oobCode, offer?.verified, offer?.fromLink]);
   if (!offer) return null;
   return (
@@ -2381,7 +2399,7 @@ function ResetModal() {
           </div>
         )}
         {!verified && <button className="ghost" onClick={() => void v.verifyResetGoogle(email).then((next) => { setEmail(next); setVerified(true); }).catch(() => undefined)}>{v.t("auth.resetGoogle")}</button>}
-        {verified && !waiting && !offer.undo && <p className="reset-verified" data-testid="reset-verified">✓ {v.t(waitUntil ? "auth.resetWaitReady" : "auth.resetVerified")}</p>}
+        {verified && !waiting && !offer.undo && <p className="reset-verified" data-testid="reset-verified">✓ {v.t(saved ? "auth.resetWaitReady" : "auth.resetVerified")}</p>}
         {verified && waiting && !offer.undo && (
           <div className="reset-wait stack" data-testid="reset-wait">
             <strong className="row" style={{ gap: 8 }}><Clock3 size={18} />{v.t("auth.resetWaitTitle")}</strong>
@@ -2401,12 +2419,14 @@ function ResetModal() {
         {verified && !waiting && !offer.undo && (
           <>
             <IconField icon={<Lock size={14} strokeWidth={1.75} />} label={v.t("auth.resetNew")}>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+              <input type="password" data-testid="reset-new" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
             </IconField>
-            <IconField icon={<Shield size={14} strokeWidth={1.75} />} label={v.t("auth.confirm")}>
-              <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
-            </IconField>
-            <button className="primary" onClick={() => void v.finishEmailReset(email, password, confirm, offer.oobCode).catch(() => undefined)}>{v.t("auth.resetSave")}</button>
+            {!saved && (
+              <IconField icon={<Shield size={14} strokeWidth={1.75} />} label={v.t("auth.confirm")}>
+                <input type="password" data-testid="reset-confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+              </IconField>
+            )}
+            <button className="primary" data-testid="reset-save" onClick={() => void v.finishEmailReset(email, password, saved ? password : confirm, offer.oobCode).catch(() => undefined)}>{v.t(saved ? "auth.resetOpen" : "auth.resetSave")}</button>
           </>
         )}
         {!offer.undo && <button className="ghost" onClick={() => setShowCode((open) => !open)}>{v.t("auth.resetCodeFallback")}</button>}

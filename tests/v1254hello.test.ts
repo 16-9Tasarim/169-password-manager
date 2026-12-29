@@ -28,9 +28,9 @@ ok(() => {
   const idb = readFileSync(new URL("../src/client/idb.ts", import.meta.url), "utf8");
   const wipe = idb.slice(idb.indexOf("export async function wipeAccount"), idb.indexOf("async function osDeviceKey"));
   assert.ok(/bioClear\?\.\(email\)/.test(wipe), "sign-out deletes the Windows secret");
-  const reset = st.slice(st.indexOf("applyEmailMasterReset(normalized"), st.indexOf("setResetOffer(null);", st.indexOf("applyEmailMasterReset(normalized")));
-  assert.ok(reset.indexOf("clearBioWrap(normalized)") > -1 && reset.indexOf("clearBioWrap(normalized)") < reset.indexOf("decryptAccount(session.user"), "old copy dropped before the new key");
-  assert.ok(/decryptAccount\(session\.user, session\.token, next\.vault/.test(reset), "refresh after reset uses the new key");
+  const reset = st.slice(st.indexOf("async function completeReset"), st.indexOf("async function resetGate"));
+  assert.ok(reset.includes("clearBioWrap(email)") && !reset.includes("decryptAccount("), "old copy dropped before the new key (the caller opens the vault afterwards)");
+  assert.ok(/vault: next\.vault, privateKey \}/.test(reset) && /const done = await completeReset\(normalized, next\);\r?\n\s*await decryptAccount\(done\.user, done\.token, done\.vault/.test(st), "refresh after reset uses the new key");
 });
 // 4) phones and the Mac cannot renew silently: there the old copy is dropped, on Windows it stays
 ok(() => {

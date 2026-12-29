@@ -58,6 +58,7 @@ import {
 } from "@/lib/vaultFirebase";
 import { isPhoneApp, phoneGoogleIdToken } from "@/native/googleSignIn";
 import { authFor } from "@/native/phoneAuth";
+import { isProviderMismatchCode } from "@/client/unlockPlan";
 
 type Box = { iv: string; ct: string };
 
@@ -786,7 +787,13 @@ export async function firebaseApi<T>(path: string, opts: { method?: string; body
       recoveryVerifierHash: body.newRecoveryVerifier ? await sha256Hex(String(body.newRecoveryVerifier)) : snap.data()?.recoveryVerifierHash,
       updatedAt: new Date().toISOString(),
     };
-    await setDoc(doc(session.db, "users", session.email), next);
+    try {
+      await setDoc(doc(session.db, "users", session.email), next);
+    } catch (error) {
+      // v1.2.67: the vault still has the old key, so the sign-in goes back to the old password too (never two different ones).
+      if (hasPassword && authVerifier) await updatePassword(session.user, authVerifier).catch(() => undefined);
+      throw error;
+    }
     await audit(session, "password_change", "account");
     return { ok: true } as T;
   }
@@ -1534,13 +1541,57 @@ export async function acceptVaultResetCode(oobCode: string) {
   return email;
 }
 
-export async function applyEmailMasterReset(email: string, nextAuth: string, nextEncPriv: Box) {
+/** v1.2.67: does the sign-in accept this (derived) password? The typed master password itself never leaves the device. */
+export async function vaultLoginAccepts(email: string, authVerifier: string): Promise<boolean> {
+  if (authVerifier.length < 16) return false;
+  try {
+    await openSession(email, authVerifier);
+    return true;
+  } catch (error) {
+    if (isProviderMismatchCode(firebaseCode(error, ""))) return false;
+    throw error;
+  }
+}
+
+/**
+ * v1.2.67: the vault has two locks: the sign-in password and the key wrapping in the profile. The page behind the reset
+ * mail changes only the first one. The new master password now takes the place of that temporary password at once, while
+ * the e-mail check is fresh: Firebase refuses the change a few minutes later, so doing it after the 1-hour wait always failed.
+ */
+export async function setResetLoginPassword(email: string, nextAuth: string) {
+  if (nextAuth.length < 16) throw new ApiError(400, "invalid_input");
+  if (await vaultLoginAccepts(email, nextAuth)) return;
   const session = await vaultApp(email);
   await requireVerified(session);
-  if (nextAuth.length < 16) throw new ApiError(400, "invalid_input");
   const hasPassword = session.user.providerData.some((provider) => provider.providerId === "password");
-  if (hasPassword) await withTimeout(updatePassword(session.user, nextAuth), 12000, "google_step_credential");
-  else await withTimeout(linkWithCredential(session.user, EmailAuthProvider.credential(session.email, nextAuth)), 12000, "google_step_credential");
+  try {
+    if (hasPassword) await withTimeout(updatePassword(session.user, nextAuth), 12000, "google_step_credential");
+    else await withTimeout(linkWithCredential(session.user, EmailAuthProvider.credential(session.email, nextAuth)), 12000, "google_step_credential");
+  } catch (error) {
+    const code = firebaseCode(error, "generic");
+    throw new ApiError(401, code === "auth/requires-recent-login" ? "reset_verify_again" : code);
+  }
+}
+
+/**
+ * v1.2.67: the master password has just opened the vault, but the sign-in may still have another password (a reset mail
+ * was opened and the reset never finished). Put them back together, or this password is refused on the next device.
+ * Only right after a sign-in (Firebase allows it only then) and never while a reset with a new password is waiting.
+ */
+export async function syncVaultLogin(email: string, authVerifier: string) {
+  const session = await vaultApp(email);
+  if (!(Date.now() - Date.parse(session.user.metadata.lastSignInTime || "") < 4 * 60_000)) return;
+  if (!session.user.providerData.some((provider) => provider.providerId === "password")) return;
+  const pending = await readResetRequest(email);
+  if (pending && Date.now() < pending.atMs + RESET_OPEN_MS) return;
+  if (await vaultLoginAccepts(email, authVerifier)) return;
+  await withTimeout(updatePassword((await vaultApp(email)).user, authVerifier), 12000, "google_step_credential");
+}
+
+export async function applyEmailMasterReset(email: string, nextAuth: string, nextEncPriv: Box) {
+  await setResetLoginPassword(email, nextAuth);
+  const session = await vaultApp(email);
+  await requireVerified(session);
   const snap = await withTimeout(getDoc(doc(session.db, "users", session.email)), 12000, "google_step_profile");
   if (!snap.exists()) throw new ApiError(404, "not_found");
   // v1.2.55: keep the wrapping from before the reset for 24 h, so the owner can put the old master password back.

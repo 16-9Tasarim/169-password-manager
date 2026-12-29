@@ -23,6 +23,7 @@ import {
 import { clearBioWrap, hasBioWrap, storedBioKey, idbGet, idbKeys, idbSet, saveBioWrap, saveCredential, saveDeviceWrap, savePinWrap, unlockBioWrap, unlockDevice, unlockPin, wipeAccount, clearEkipRemember, saveEkipRemember, loadEkipRemember, hasEkipRemember } from "@/client/idb";
 import { createVaultJob, updateVaultJobProgress, type VaultJob, type VaultJobKind } from "@/client/bulkVault";
 import { dispatchDueNotifications } from "@/client/notifications";
+import { clearResetProgress, saveResetProgress } from "@/client/resetProgress";
 import { chooseUnlockRoute, isConnectivityCode, isProviderMismatchCode, isSessionMissingCode, requiresTotpChallenge, verifyUnlockState } from "@/client/unlockPlan";
 import { loginHost, planCaughtLogin, type CaughtLogin } from "@/client/caughtLogin";
 import { createPasskeyHost, personalOpen, windowsCredentialList } from "@/ui/passkeyHost";
@@ -133,7 +134,7 @@ export type Account = {
 type Toast = { text: string; until?: number; tone?: "ok" | "error" } | null;
 
 /** fromLink: opened from the e-mail page; verified: the e-mail is already proven. */
-export type ResetOffer = { email: string; oobCode: string; fromLink?: boolean; verified?: boolean; waitUntil?: number; undo?: boolean };
+export type ResetOffer = { email: string; oobCode: string; fromLink?: boolean; verified?: boolean; waitUntil?: number; undo?: boolean; saved?: boolean };
 type Ctx = {
   ready: boolean;
   settings: DeviceSettings;
@@ -175,7 +176,7 @@ type Ctx = {
   ekipCloudOffer: string | null;
   connectEkipFromCloud: () => Promise<void>;
   dismissEkipCloudOffer: () => void;
-  openReset: (email?: string) => void;
+  openReset: (email?: string, fromLink?: boolean) => void;
   clearReset: () => void;
   sendResetLink: (email: string) => Promise<void>;
   verifyResetGoogle: (email: string) => Promise<string>;
@@ -694,6 +695,30 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  /**
+   * v1.2.67: opens the vault key with the typed master password. When the vault refuses it but the sign-in accepts it, this
+   * is the new password of a reset that is not finished yet (or of a change cut off half way): finish it instead of «wrong
+   * password». `keys` must be derived with `salt`.
+   */
+  async function openVaultKey(user: PublicUser, password: string, keys: { auth: string; vault: string }, salt: string) {
+    try {
+      return { user, token: user.email, vault: keys.vault, privateKey: await unwrapPrivate(user.encPriv, keys.vault) };
+    } catch { /* not the key of the vault: look at the sign-in below */ }
+    const { kdfSaltFor, vaultLoginAccepts } = await import("@/lib/firebaseVault");
+    const loginSalt = await kdfSaltFor(user.email);
+    const next = loginSalt === salt ? keys : await deriveKeys(password, loginSalt);
+    if (!(await vaultLoginAccepts(user.email, next.auth).catch(() => false))) throw new ApiError(401, "wrong_master");
+    const waitUntil = await resetGate(user.email);
+    if (waitUntil) throw new ApiError(409, "reset_waiting");
+    return completeReset(user.email, next);
+  }
+
+  /** The vault opened with `authVerifier`'s password: keep the sign-in on the same password. Never blocks the unlock. */
+  function keepLoginInStep(email: string, authVerifier: string) {
+    clearResetProgress(email, "mail");
+    void import("@/lib/firebaseVault").then(({ syncVaultLogin }) => syncVaultLogin(email, authVerifier)).catch(() => undefined);
+  }
+
   async function openWithPassword(email: string, password: string, existing?: PublicUser) {
     const prep = await api<{ iterations: number; kdf: string; kdfSalt: string }>("auth/prepare", { body: { email } });
     if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
@@ -707,8 +732,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       session.user = logged.user;
     }
     // v1.2.27: a wrong master password makes AES-GCM fail («OperationError») — say so instead of «İşlem tamamlanamadı».
-    const privateKey = await unwrapPrivate(session.user.encPriv, keys.vault).catch(() => { throw new ApiError(401, "wrong_master"); });
-    await decryptAccount(session.user, session.token, keys.vault, privateKey);
+    const opened = await openVaultKey(session.user, password, keys, prep.kdfSalt);
+    await decryptAccount(opened.user, session.token, opened.vault, opened.privateKey);
+    clearResetProgress(email, "mail");
   }
 
   async function login(email: string, password: string) {
@@ -1332,8 +1358,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
         const keys = await deriveKeys(password, prep.kdfSalt);
         const me = await api<{ user: PublicUser }>("me", { token: email });
-        const privateKey = await unwrapPrivate(me.user.encPriv, keys.vault).catch(() => { throw new ApiError(401, "wrong_master"); });
-        await decryptAccount(me.user, email, keys.vault, privateKey);
+        const opened = await openVaultKey(me.user, password, keys, prep.kdfSalt);
+        await decryptAccount(opened.user, email, opened.vault, opened.privateKey);
+        if (opened.vault === keys.vault) keepLoginInStep(email, keys.auth);
       }
       // Never leave onboarding unless the account is really in the list (otherwise the
       // first-run wizard would silently come back).
@@ -1438,8 +1465,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     await ensureEmailRecovery(normalized, privateKey, true);
   }
 
-  function openReset(email = "") {
-    setResetOffer({ email: email.trim().toLowerCase(), oobCode: "" });
+  function openReset(email = "", fromLink = false) {
+    setResetOffer({ email: email.trim().toLowerCase(), oobCode: "", fromLink });
   }
 
   async function sendResetLink(email: string) {
@@ -1452,6 +1479,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try {
       const { sendVaultPasswordReset } = await import("@/lib/firebaseVault");
       await sendVaultPasswordReset(normalized, settings.lang === "en" ? "en" : "tr");
+      saveResetProgress(normalized, { stage: "mail", at: Date.now() });
       pushToast({ text: t("auth.resetSent") });
     } catch (error) {
       pushToast({ text: errorText(settings.lang, error instanceof ApiError ? error.code : "reset_send_failed"), tone: "error" });
@@ -1483,8 +1511,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try {
       const { openVaultResetWithLinkPassword } = await import("@/lib/firebaseVault");
       const verified = await openVaultResetWithLinkPassword(email, linkPassword);
-      const waitUntil = resetOffer?.undo ? 0 : await resetGate(verified);
-      setResetOffer({ email: verified, oobCode: "", verified: true, waitUntil, undo: resetOffer?.undo });
+      // v1.2.67: the new master password is chosen right now, before the 1-hour wait (which starts when it is saved)
+      setResetOffer({ email: verified, oobCode: "", verified: true, undo: resetOffer?.undo });
       pushToast({ text: t("auth.resetVerified") });
       return verified;
     } catch (error) {
@@ -1502,8 +1530,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setBusy(window.desktopBridge?.startGoogleSignIn ? t("auth.googleWait") : t("auth.googleWorking"));
     try {
       const verified = await googleSessionForReset(email);
-      const waitUntil = resetOffer?.undo ? 0 : await resetGate(verified);
-      setResetOffer({ email: verified, oobCode: resetOffer?.oobCode || "", verified: true, waitUntil, undo: resetOffer?.undo });
+      setResetOffer({ email: verified, oobCode: resetOffer?.oobCode || "", verified: true, undo: resetOffer?.undo });
       return verified;
     } catch (error) {
       const raw = error instanceof ApiError ? error.code : error instanceof Error ? error.message : "google_failed";
@@ -1525,40 +1552,54 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       throw new Error("weak");
     }
     setBusy(t("auth.working"));
+    let normalized = email.trim().toLowerCase();
     try {
-      const { acceptVaultResetCode, readEmailRecovery, applyEmailMasterReset, kdfSaltFor, cancelResetRequest } = await import("@/lib/firebaseVault");
-      let normalized = email.trim().toLowerCase();
-      if (oobCode) normalized = await acceptVaultResetCode(oobCode);
+      const { acceptVaultResetCode, readEmailRecoveryOn, setResetLoginPassword, kdfSaltFor } = await import("@/lib/firebaseVault");
+      if (oobCode) {
+        normalized = await acceptVaultResetCode(oobCode);
+        setResetOffer({ email: normalized, oobCode: "", verified: true }); // the link works only once
+      }
+      // Without the recovery copy the reset can never finish: say so now, before the sign-in password changes, not after the wait.
+      if ((await readEmailRecoveryOn(normalized)) === false) throw new ApiError(404, "email_recovery_missing");
+      const next = await deriveKeys(password, await kdfSaltFor(normalized));
+      await setResetLoginPassword(normalized, next.auth);
       // v1.2.55: the rules open the key copy only 1 hour after a reset request (the account's devices can cancel it).
       const waitUntil = await resetGate(normalized);
       if (waitUntil) {
-        setResetOffer({ email: normalized, oobCode: "", verified: true, waitUntil });
+        setResetOffer({ email: normalized, oobCode: "", verified: true, waitUntil, saved: true });
         return;
       }
-      const backup = await readEmailRecovery(normalized);
-      if (!backup) throw new ApiError(404, "email_recovery_missing");
-      const privateKey = await unwrapPrivate(backup.encPrivForEmailRecovery, backup.recoveryKeyB64);
-      const salt = await kdfSaltFor(normalized);
-      const next = await deriveKeys(password, salt);
-      const encPriv = await wrapPrivate(privateKey, next.vault);
-      const session = await applyEmailMasterReset(normalized, next.auth, encPriv);
-      await ensureEmailRecovery(normalized, privateKey, true);
-      // v1.2.52: the account's other devices show a warning (DeviceWatch).
-      await api("events", { method: "POST", token: session.token, body: { type: "master_reset", detail: "", device: describeDevice().name, deviceId: deviceId() } }).catch(() => undefined);
-      // The biometric copy was made with the old master password; on the phone it is set up again right after this.
-      await clearBioWrap(normalized);
-      await phoneBioRemove(normalized);
-      await cancelResetRequest(normalized).catch(() => undefined);
-      await decryptAccount(session.user, session.token, next.vault, privateKey, true);
+      const done = await completeReset(normalized, next);
+      await decryptAccount(done.user, done.token, done.vault, done.privateKey, true);
       setResetOffer(null);
       setOnboarding(null);
     } catch (error) {
-      const code = error instanceof ApiError ? error.code : error instanceof Error && error.message === "weak" ? "weak" : "generic";
+      const code = error instanceof Error && error.message === "weak" ? "weak" : vaultErrorCode(error);
+      if (code === "reset_verify_again") setResetOffer({ email: normalized, oobCode: "" });
       pushToast({ text: errorText(settings.lang, code), tone: "error" });
       throw error;
     } finally {
       setBusy("");
     }
+  }
+
+  /** The last step of an e-mail reset, once the wait is over: the vault key gets wrapped with the new master password. */
+  async function completeReset(email: string, next: { auth: string; vault: string }) {
+    const { readEmailRecovery, applyEmailMasterReset, cancelResetRequest } = await import("@/lib/firebaseVault");
+    const backup = await readEmailRecovery(email);
+    if (!backup) throw new ApiError(404, "email_recovery_missing");
+    const privateKey = await unwrapPrivate(backup.encPrivForEmailRecovery, backup.recoveryKeyB64);
+    const encPriv = await wrapPrivate(privateKey, next.vault);
+    const session = await applyEmailMasterReset(email, next.auth, encPriv);
+    await ensureEmailRecovery(email, privateKey, true);
+    // v1.2.52: the account's other devices show a warning (DeviceWatch).
+    await api("events", { method: "POST", token: session.token, body: { type: "master_reset", detail: "", device: describeDevice().name, deviceId: deviceId() } }).catch(() => undefined);
+    // The biometric copy was made with the old master password; on the phone it is set up again right after this.
+    await clearBioWrap(email);
+    await phoneBioRemove(email);
+    await cancelResetRequest(email).catch(() => undefined);
+    clearResetProgress(email);
+    return { user: session.user, token: session.token, vault: next.vault, privateKey };
   }
 
   /** v1.2.55: 0 = the reset may go on now; otherwise the time (ms) from which it may. Starts a request when none is open. */
@@ -1570,7 +1611,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       row = await createResetRequest(email, describeDevice().name, deviceId());
     }
     const ready = row.atMs + RESET_WAIT_MS + 30_000; // a little margin for the clock of this device
-    return now >= ready ? 0 : ready;
+    if (now >= ready) return 0;
+    saveResetProgress(email, { stage: "waiting", at: row.atMs, waitUntil: ready });
+    return ready;
   }
 
   function openUndoReset(email: string) {
@@ -1594,6 +1637,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       await clearBioWrap(normalized);
       await phoneBioRemove(normalized);
       await decryptAccount(session.user, session.token, old.vault, privateKey, true);
+      clearResetProgress(normalized);
       setResetOffer(null);
       setOnboarding(null);
       pushToast({ text: t("auth.undoDone") });
@@ -1609,6 +1653,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const account = findAccount(email);
     const { cancelResetRequest } = await import("@/lib/firebaseVault");
     await cancelResetRequest(email);
+    clearResetProgress(email);
     if (account?.token) await api("events", { method: "POST", token: account.token, body: { type: "reset_cancelled", detail: "", device: describeDevice().name, deviceId: deviceId() } }).catch(() => undefined);
     pushToast({ text: t("auth.resetCancelled") });
   }
@@ -2064,13 +2109,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     }
     if (!k) return false;
     quickKeyRef.current.set(account.accountId, k);
-    try {
-      const keys = await deriveKeys(password, k.salt);
-      await unwrapPrivate(k.encPriv, keys.vault);
-      return true;
-    } catch {
-      return false;
-    }
+    const keys = await deriveKeys(password, k.salt).catch(() => null);
+    if (!keys) return false;
+    if (await unwrapPrivate(k.encPriv, keys.vault).then(() => true, () => false)) return true;
+    // v1.2.67: the master password may have changed on another device since this copy was taken (unlockPassword asks the server too)
+    if (account.source === "demo") return false;
+    const fresh = await api<{ user: PublicUser }>("me", { token: account.user.email.trim().toLowerCase() }).catch(() => null);
+    if (!fresh?.user?.encPriv?.ct || !fresh.user.kdfSalt || fresh.user.encPriv.iv === k.encPriv.iv) return false;
+    quickKeyRef.current.set(account.accountId, { salt: fresh.user.kdfSalt, encPriv: fresh.user.encPriv });
+    const again = fresh.user.kdfSalt === k.salt ? keys : await deriveKeys(password, fresh.user.kdfSalt);
+    return unwrapPrivate(fresh.user.encPriv, again.vault).then(() => true, () => false);
   }
 
   async function unlockPassword(email: string, password: string) {
@@ -2094,18 +2142,28 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       }
       const memoryReady = Boolean(account?.token && account.user.encPriv?.ct);
       if (memoryReady && account) {
-        const keys = await deriveKeys(password, account.user.kdfSalt);
-        let privateKey: CryptoKey;
+        // v1.2.67: the copy in memory is from the last unlock. If the master password was changed or reset on another device
+        // meanwhile, that copy refused the new password (and still took the old one) until the app was restarted. Ask the
+        // server first; the copy in memory counts only when the server cannot be reached.
+        let user: PublicUser | null = null;
         try {
-          privateKey = await unwrapPrivate(account.user.encPriv, keys.vault);
-        } catch {
-          throw new ApiError(401, "wrong_master");
+          user = (await api<{ user: PublicUser }>("me", { token: account.token || account.user.email })).user;
+        } catch (error) {
+          const code = error instanceof ApiError ? error.code : vaultErrorCode(error);
+          if (isConnectivityCode(code, typeof navigator === "undefined" ? true : navigator.onLine)) user = account.user;
+          // anything else (signed out, closed account) is answered by the paths below
         }
-        await decryptAccount(account.user, account.token || account.user.email, keys.vault, privateKey);
-        if (verifyUnlockState(findAccount(account.user.email) || findAccount(email)) === "failed") {
-          throw new ApiError(500, "unlock_state_failed");
+        if (user?.encPriv?.ct) {
+          const salt = user.kdfSalt || account.user.kdfSalt;
+          const keys = await deriveKeys(password, salt);
+          const opened = await openVaultKey(user, password, keys, salt);
+          await decryptAccount(opened.user, account.token || account.user.email, opened.vault, opened.privateKey);
+          if (verifyUnlockState(findAccount(account.user.email) || findAccount(email)) === "failed") {
+            throw new ApiError(500, "unlock_state_failed");
+          }
+          if (opened.vault === keys.vault) keepLoginInStep(user.email, keys.auth);
+          return;
         }
-        return;
       }
       // After restart the remembered account has no token/encPriv in memory.
       // Reuse the persisted Firebase session (Google sign-in accounts have no
@@ -2193,14 +2251,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           throw error;
         }
         if (prep.iterations !== 600000 || prep.kdf !== "pbkdf2-sha256") throw new Error("kdf_downgrade");
-        const keys = await deriveKeys(password, me.user.kdfSalt || prep.kdfSalt);
-        let privateKey: CryptoKey;
-        try {
-          privateKey = await unwrapPrivate(me.user.encPriv, keys.vault);
-        } catch {
-          throw new ApiError(401, "wrong_master");
-        }
-        await decryptAccount(me.user, sessionEmail, keys.vault, privateKey);
+        const salt = me.user.kdfSalt || prep.kdfSalt;
+        const keys = await deriveKeys(password, salt);
+        const opened = await openVaultKey(me.user, password, keys, salt);
+        await decryptAccount(opened.user, sessionEmail, opened.vault, opened.privateKey);
+        if (opened.vault === keys.vault) keepLoginInStep(sessionEmail, keys.auth);
         if (verifyUnlockState(findAccount(sessionEmail) || findAccount(email)) === "failed") {
           throw new ApiError(500, "unlock_state_failed");
         }

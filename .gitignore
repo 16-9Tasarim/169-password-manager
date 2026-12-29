@@ -27,17 +27,3 @@ android/app/build
 tsconfig.tsbuildinfo
 desktop/dist
 mobile/www
-
-# never commit: signing, platform configs, local project binding
-.firebaserc
-keystore.properties
-*.jks
-*.keystore
-*.p12
-*.p8
-*.mobileprovision
-google-services.json
-GoogleService-Info.plist
-public/ocr
-ekran-goruntuleri
-

@@ -29,7 +29,7 @@ const STRICT_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://*.googleusercontent.com https://www.google.com https://*.gstatic.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://your-firebase-project.web.app https://pm.example.com https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org http://127.0.0.1:16945 http://localhost:16945",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://your-firebase-project.web.app https://pm.example.com https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org http://127.0.0.1:16945 http://localhost:16945",
   "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com https://apis.google.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",

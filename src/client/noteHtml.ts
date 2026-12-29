@@ -1,7 +1,19 @@
 // v1.2.16: formatted notes (bold, italic, size, lists). The formatted version is kept encrypted in the record's
 // `noteHtml` field; `body` always keeps the plain text, so search, copy, Ekip Merkezi and the extensions keep working.
 
-const KEEP = new Set(["B", "STRONG", "I", "EM", "U", "S", "STRIKE", "BR", "DIV", "P", "UL", "OL", "LI", "FONT", "SPAN", "H1", "H2", "H3", "BLOCKQUOTE", "HR", "PRE", "CODE", "A"]);
+const KEEP = new Set(["B", "STRONG", "I", "EM", "U", "S", "STRIKE", "BR", "DIV", "P", "UL", "OL", "LI", "FONT", "SPAN", "H1", "H2", "H3", "BLOCKQUOTE", "HR", "PRE", "CODE", "A",
+  // v1.2.60: OneNote-like notes — pictures inside the text (on-device data URLs only), tables, sub/superscript.
+  "IMG", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "SUB", "SUP"]);
+/** Only pictures that already live inside the note (data URL) — never a web address, so a note can not load anything from outside. */
+export const NOTE_IMG_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+export const NOTE_FONTS = [
+  { css: "inherit", tr: "Varsayılan", en: "Default" },
+  { css: "Georgia, 'Times New Roman', serif", tr: "Kitap (serif)", en: "Serif" },
+  { css: "Consolas, 'Courier New', monospace", tr: "Daktilo", en: "Mono" },
+  { css: "'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive", tr: "El yazısı", en: "Handwriting" },
+];
+const fontKey = (v: string) => v.toLowerCase().replace(/["'\s]/g, "");
+const FONT_OK = new Set(NOTE_FONTS.map((f) => fontKey(f.css)));
 
 // v1.2.18: colours offered in the note editor — brand palette only, brand colours only.
 export const NOTE_TEXT_COLORS = [
@@ -27,10 +39,12 @@ function cleanStyle(style: string): string {
     if ((key === "color" || key === "background-color") && COLOR_RE.test(value)) out.push(`${key}: ${value}`);
     else if (key === "text-align" && ALIGN_RE.test(value)) out.push(`${key}: ${value}`);
     else if (key === "margin-left" && /^\d{1,3}px$/.test(value)) out.push(`${key}: ${value}`);
+    else if (key === "width" && /^(\d{1,3}%|\d{2,4}px)$/.test(value)) out.push(`${key}: ${value}`);
+    else if (key === "font-family" && FONT_OK.has(fontKey(value))) out.push(`${key}: ${value}`);
   }
   return out.join("; ");
 }
-const DROP = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META", "IMG", "SVG", "MATH", "TEMPLATE", "FORM", "INPUT", "TEXTAREA", "BUTTON", "SELECT", "VIDEO", "AUDIO"]);
+const DROP = new Set(["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META", "SVG", "MATH", "TEMPLATE", "FORM", "INPUT", "TEXTAREA", "BUTTON", "SELECT", "VIDEO", "AUDIO"]);
 
 export function escapeHtml(text: string) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -65,10 +79,14 @@ export function sanitizeNoteHtml(html: string): string {
           || (name === "align" && ALIGN_RE.test(attr.value))
           || (tag === "UL" && name === "data-check" && attr.value === "1")
           || (tag === "LI" && name === "data-c" && /^[01]$/.test(attr.value))
-          || (tag === "A" && name === "href" && /^(https?:|mailto:)/i.test(attr.value.trim()));
+          || (tag === "A" && name === "href" && /^(https?:|mailto:)/i.test(attr.value.trim()))
+          || (tag === "IMG" && name === "src" && NOTE_IMG_RE.test(attr.value.trim()))
+          || (tag === "FONT" && name === "face" && FONT_OK.has(fontKey(attr.value)))
+          || ((tag === "TD" || tag === "TH") && (name === "colspan" || name === "rowspan") && /^[1-9]$/.test(attr.value));
         if (!ok) child.removeAttribute(attr.name);
       }
       if (child.tagName === "A") { child.setAttribute("rel", "noopener noreferrer"); child.setAttribute("target", "_blank"); }
+      if (child.tagName === "IMG" && !child.getAttribute("src")) child.remove();
     }
   };
   walk(root);
@@ -77,8 +95,8 @@ export function sanitizeNoteHtml(html: string): string {
 
 function htmlToTextRough(html: string) {
   // Each block (a new line typed in the editor becomes <div>…</div>) starts on its own line.
-  return (html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<li\b[^>]*data-c="1"[^>]*>/gi, "\n☑ ").replace(/<li\b[^>]*data-c="0"[^>]*>/gi, "\n☐ ").replace(/<hr\b[^>]*>/gi, "\n———\n")
-    .replace(/<(div|p|li|h1|h2|h3|blockquote|pre)\b[^>]*>/gi, "\n").replace(/<\/(div|p|li|h1|h2|h3|blockquote|pre)>/gi, "").replace(/<[^>]+>/g, "")
+  return (html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<li\b[^>]*data-c="1"[^>]*>/gi, "\n☑ ").replace(/<li\b[^>]*data-c="0"[^>]*>/gi, "\n☐ ").replace(/<hr\b[^>]*>/gi, "\n———\n").replace(/<img\b[^>]*>/gi, " ").replace(/<\/t[dh]>/gi, "\t")
+    .replace(/<(div|p|li|h1|h2|h3|blockquote|pre|tr)\b[^>]*>/gi, "\n").replace(/<\/(div|p|li|h1|h2|h3|blockquote|pre|tr)>/gi, "").replace(/<[^>]+>/g, "")
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
 }
 

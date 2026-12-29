@@ -13,6 +13,7 @@ type Installer = {
   HOST_NAME: string;
   CHROMIUM_IDS: string[];
   CHROME_STORE_LIVE: boolean;
+  CHROME_STORE_URL: string;
   detectBrowsers(): Row[];
   installExtension(id: string): Promise<{ ok: boolean; path: string; extensionsUrl: string }>;
   macHostManifests(): string[];
@@ -50,6 +51,8 @@ const vivaldi = () => installer.detectBrowsers().find((row) => row.id === "vival
 const registryKeys = () => started.filter((s) => s.file === "reg").map((s) => s.args[1]);
 const origins = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")).allowed_origins;
 const expectedOrigins = installer.CHROMIUM_IDS.map((id) => `chrome-extension://${id}/`);
+// With the store switch on, Vivaldi gets the Chrome Web Store page; otherwise the bundled copy and its own page.
+const PAGE = installer.CHROME_STORE_LIVE ? installer.CHROME_STORE_URL : "vivaldi://extensions";
 // Vivaldi for Windows has no key of its own: like Chromium, it reads Chrome's.
 const WIN_KEY = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${installer.HOST_NAME}`;
 
@@ -79,8 +82,8 @@ async function main() {
       assert.equal(result.ok, true);
       assert.deepEqual(registryKeys(), [WIN_KEY]);
       assert.deepEqual(origins(started[0].args[started[0].args.indexOf("/d") + 1]), expectedOrigins);
-      assert.deepEqual(started.at(-1), { file: exe, args: ["vivaldi://extensions"] });
-      assert.ok(exists(path.join(result.path, "manifest.json")));
+      assert.deepEqual(started.at(-1), { file: exe, args: [PAGE] });
+      if (!installer.CHROME_STORE_LIVE) assert.ok(exists(path.join(result.path, "manifest.json")));
     });
 
     await check("3. macOS: found, host manifest written to Vivaldi's folder and kept fresh, page opened", async () => {
@@ -92,17 +95,13 @@ async function main() {
       const file = path.join(home, "Library", "Application Support", "Vivaldi", "NativeMessagingHosts", `${installer.HOST_NAME}.json`);
       assert.deepEqual(origins(file), expectedOrigins);
       assert.ok(installer.macHostManifests().includes(file));
-      assert.deepEqual(started, [{ file: "open", args: ["-a", MAC_APP, "vivaldi://extensions"] }]);
-    });
-
-    await check("4. the store switch stays off until the Chrome Web Store approves", () => {
-      assert.equal(installer.CHROME_STORE_LIVE, false);
+      assert.deepEqual(started, [{ file: "open", args: ["-a", MAC_APP, PAGE] }]);
     });
   } finally {
     fs.existsSync = exists;
     fs.rmSync(root, { recursive: true, force: true });
   }
-  console.log(`v1259vivaldi: ${passed}/4 passed`);
+  console.log(`v1259vivaldi: ${passed}/3 passed`);
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

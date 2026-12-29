@@ -72,6 +72,22 @@ func readExactly(_ count: Int) -> Data? {
     return data
 }
 
+// v1.2.61: «Uygulamayı aç» in the extension starts 169 when it is closed (same as desktop/native-host.cjs).
+// Only the app this helper sits in is opened, never anything named by the browser.
+func launchDesktopApp() -> [String: Any] {
+    let helper = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+    let app = helper.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    guard app.pathExtension == "app", Bundle(url: app)?.bundleIdentifier == PM169Rpc.hostName else { return PM169Rpc.failure("launch_failed") }
+    let done = DispatchSemaphore(value: 0)
+    var opened = false
+    NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) { running, _ in
+        opened = running != nil
+        done.signal()
+    }
+    _ = done.wait(timeout: .now() + 10)
+    return opened ? ["ok": true, "launched": true] : PM169Rpc.failure("launch_failed")
+}
+
 func runNativeHost() {
     while let header = readExactly(4) {
         let size = header.enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
@@ -83,6 +99,7 @@ func runNativeHost() {
                 let done = DispatchSemaphore(value: 0)
                 PM169Rpc.call(message) { reply = $0; done.signal() }
                 if done.wait(timeout: .now() + 6) == .timedOut { reply = PM169Rpc.failure("desktop_timeout") }
+                if message["action"] as? String == "launch-app", reply["ok"] as? Bool != true { reply = launchDesktopApp() }
             } else {
                 reply = PM169Rpc.failure("invalid_message")
             }

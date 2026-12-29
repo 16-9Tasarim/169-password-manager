@@ -8,14 +8,22 @@ import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, CalendarPlus, CaseLower, CaseSensitive, CaseUpper, Code,
   Heading1, Heading2, Heading3, Highlighter, IndentDecrease, IndentIncrease, Italic, Link2, List, ListChecks, ListOrdered,
   Minus, Pilcrow, Quote, Redo2, RemoveFormatting, Strikethrough, Underline, Undo2,
+  ImagePlus, Subscript, Superscript, Table, Trash2,
 } from "lucide-react";
-import { changeCase, htmlToText, NOTE_HIGHLIGHTS, NOTE_TEXT_COLORS, sanitizeNoteHtml } from "@/client/noteHtml";
+import { changeCase, htmlToText, NOTE_FONTS, NOTE_HIGHLIGHTS, NOTE_TEXT_COLORS, sanitizeNoteHtml } from "@/client/noteHtml";
+import { compressNoteImage } from "@/client/noteImages";
 
-type Props = { docKey: string; html: string; en: boolean; placeholder: string; onChange: (html: string, text: string) => void };
-type Pop = null | "color" | "mark" | "link";
+type Props = { docKey: string; html: string; en: boolean; placeholder: string; onChange: (html: string, text: string) => void; onError?: (text: string) => void };
+type Pop = null | "color" | "mark" | "link" | "table";
+/** v1.2.60: a note (text + pictures inside it) must stay well under the 1 MB limit of one encrypted record. */
+export const NOTE_HTML_MAX = 720_000;
 
-export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
+export function RichNote({ docKey, html, en, placeholder, onChange, onError }: Props) {
   const ref = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [cell, setCell] = useState<HTMLTableCellElement | null>(null);
+  const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [imgBusy, setImgBusy] = useState(false);
   const saved = useRef<Range | null>(null);
   const [pop, setPop] = useState<Pop>(null);
   const [link, setLink] = useState("");
@@ -117,6 +125,81 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
   };
   const openPop = (p: Pop) => { keepSelection(); setPop(pop === p ? null : p); };
 
+  // ---- v1.2.60: pictures inside the text (shrunk on this device, stored encrypted inside the note) ----
+  async function insertImages(files: File[]) {
+    if (!files.length || imgBusy) return;
+    setImgBusy(true);
+    try {
+      for (const file of files) {
+        const left = NOTE_HTML_MAX - (ref.current?.innerHTML.length || 0);
+        if (left < 30_000) { onError?.(en ? "This note is full. Start a new note for more pictures." : "Bu not doldu. Daha fazla görsel için yeni not aç."); break; }
+        const src = await compressNoteImage(file, Math.min(260_000, left - 10_000));
+        restoreSelection();
+        document.execCommand("insertHTML", false, `<img src="${src}" style="width: 60%" alt=""><br>`);
+      }
+      emit();
+    } catch {
+      onError?.(en ? "The picture could not be added." : "Görsel eklenemedi.");
+    } finally {
+      setImgBusy(false);
+    }
+  }
+  const imageFiles = (list: DataTransferItemList | null | undefined) =>
+    Array.from(list || []).filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => Boolean(f));
+  const sizeImg = (w: string) => { if (img) { img.style.width = w; emit(); } };
+  const dropImg = () => { if (img) { img.remove(); setImg(null); emit(); } };
+
+  // ---- tables ----
+  const insertTable = (rows: number, cols: number) => {
+    const head = `<tr>${Array.from({ length: cols }, () => "<th><br></th>").join("")}</tr>`;
+    const body = Array.from({ length: rows - 1 }, () => `<tr>${Array.from({ length: cols }, () => "<td><br></td>").join("")}</tr>`).join("");
+    restoreSelection();
+    document.execCommand("insertHTML", false, `<table><tbody>${head}${body}</tbody></table><div><br></div>`);
+    setPop(null);
+    emit();
+  };
+  const tableOf = (c: HTMLTableCellElement) => c.closest("table") as HTMLTableElement | null;
+  const addRow = () => {
+    if (!cell) return;
+    const tr = cell.parentElement as HTMLTableRowElement;
+    const nr = document.createElement("tr");
+    for (let i = 0; i < tr.cells.length; i += 1) { const td = document.createElement("td"); td.innerHTML = "<br>"; nr.appendChild(td); }
+    tr.after(nr);
+    emit();
+  };
+  const addCol = () => {
+    const t = cell && tableOf(cell);
+    if (!t || !cell) return;
+    const idx = cell.cellIndex;
+    for (const row of Array.from(t.rows)) { const c = document.createElement(row.parentElement?.firstElementChild === row && row.cells[0]?.tagName === "TH" ? "th" : "td"); c.innerHTML = "<br>"; (row.cells[idx] || row.lastElementChild)?.after(c); }
+    emit();
+  };
+  const delRow = () => {
+    if (!cell) return;
+    const t = tableOf(cell);
+    (cell.parentElement as HTMLElement).remove();
+    if (t && !t.rows.length) t.remove();
+    setCell(null);
+    emit();
+  };
+  const delCol = () => {
+    const t = cell && tableOf(cell);
+    if (!t || !cell) return;
+    const idx = cell.cellIndex;
+    for (const row of Array.from(t.rows)) row.cells[idx]?.remove();
+    if (!t.rows[0]?.cells.length) t.remove();
+    setCell(null);
+    emit();
+  };
+  const delTable = () => { const t = cell && tableOf(cell); if (t) { t.remove(); setCell(null); emit(); } };
+  const trackCell = () => {
+    const sel = window.getSelection();
+    const n = sel?.anchorNode;
+    const el = (n && (n.nodeType === 1 ? (n as Element) : n.parentElement)) || null;
+    const c = el?.closest("td, th") as HTMLTableCellElement | null;
+    setCell(c && ref.current?.contains(c) ? c : null);
+  };
+
   const Btn = ({ title, onClick, children, testId }: { title: string; onClick: () => void; children: React.ReactNode; testId?: string }) => (
     <button type="button" className="rn-btn" title={title} aria-label={title} data-testid={testId} onMouseDown={(e) => { e.preventDefault(); keepSelection(); }} onClick={onClick}>{children}</button>
   );
@@ -139,11 +222,17 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
           <option value="5">{en ? "Large" : "Büyük"}</option>
           <option value="6">{en ? "Huge" : "Çok büyük"}</option>
         </select>
+        <select className="rn-size" title={en ? "Font" : "Yazı tipi"} data-testid="rn-font" value="" onMouseDown={(e) => { e.stopPropagation(); keepSelection(); }} onChange={(e) => { const val = e.target.value; e.target.value = ""; if (val) cmd("fontName", val); }}>
+          <option value="">{en ? "Font" : "Yazı tipi"}</option>
+          {NOTE_FONTS.map((f) => <option key={f.css} value={f.css}>{en ? f.en : f.tr}</option>)}
+        </select>
         <span className="rn-sep" />
         <Btn title={en ? "Bold (Ctrl+B)" : "Kalın (Ctrl+B)"} onClick={() => cmd("bold")} testId="rn-bold"><Bold size={16} /></Btn>
         <Btn title={en ? "Italic (Ctrl+I)" : "İtalik (Ctrl+I)"} onClick={() => cmd("italic")} testId="rn-italic"><Italic size={16} /></Btn>
         <Btn title={en ? "Underline (Ctrl+U)" : "Altı çizili (Ctrl+U)"} onClick={() => cmd("underline")}><Underline size={16} /></Btn>
         <Btn title={en ? "Strikethrough" : "Üstü çizili"} onClick={() => cmd("strikeThrough")}><Strikethrough size={16} /></Btn>
+        <Btn title={en ? "Superscript (x²)" : "Üst simge (x²)"} onClick={() => cmd("superscript")}><Superscript size={16} /></Btn>
+        <Btn title={en ? "Subscript (H₂O)" : "Alt simge (H₂O)"} onClick={() => cmd("subscript")}><Subscript size={16} /></Btn>
         <span className="rn-pop-wrap">
           <Btn title={en ? "Text colour" : "Yazı rengi"} onClick={() => openPop("color")} testId="rn-color"><Baseline size={17} /></Btn>
           {pop === "color" && (
@@ -196,6 +285,21 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
             </span>
           )}
         </span>
+        <Btn title={en ? "Picture inside the text (or paste / drop it here)" : "Metnin içine görsel (ya da buraya yapıştır / sürükle)"} onClick={() => fileRef.current?.click()} testId="rn-img"><ImagePlus size={16} /></Btn>
+        <span className="rn-pop-wrap">
+          <Btn title={en ? "Table" : "Tablo ekle"} onClick={() => openPop("table")} testId="rn-table"><Table size={16} /></Btn>
+          {pop === "table" && (
+            <span className="rn-pop" role="dialog" data-testid="rn-table-pop">
+              <span className="rn-pop-title">{en ? "Table size" : "Tablo boyutu"}</span>
+              <span className="rn-table-sizes">
+                {[[2, 2], [3, 2], [3, 3], [4, 3], [5, 4], [6, 5]].map(([r, c]) => (
+                  <button key={`${r}x${c}`} type="button" className="rn-swatch rn-tsize" onMouseDown={(e) => e.preventDefault()} onClick={() => insertTable(r, c)}>{r}×{c}</button>
+                ))}
+              </span>
+              <span className="rn-pop-hint">{en ? "rows × columns — first row is the header" : "satır × sütun — ilk satır başlık olur"}</span>
+            </span>
+          )}
+        </span>
         <Btn title={en ? "Quote" : "Alıntı"} onClick={() => block("blockquote")}><Quote size={16} /></Btn>
         <Btn title={en ? "Code / fixed width" : "Kod (sabit aralıklı)"} onClick={() => block("pre")}><Code size={16} /></Btn>
         <Btn title={en ? "Divider line" : "Ayırıcı çizgi"} onClick={() => cmd("insertHorizontalRule")}><Minus size={16} /></Btn>
@@ -207,6 +311,27 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
         <Btn title={en ? "Clear formatting" : "Biçimi temizle"} onClick={() => cmd("removeFormat")}><RemoveFormatting size={16} /></Btn>
       </div>
       {pop && <div className="rn-pop-back" onMouseDown={() => setPop(null)} />}
+      {cell && (
+        <div className="rn-ctx" data-testid="rn-table-bar">
+          <Table size={14} /><span>{en ? "Table" : "Tablo"}</span>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={addRow}>+ {en ? "Row" : "Satır"}</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={addCol}>+ {en ? "Column" : "Sütun"}</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={delRow}>− {en ? "Row" : "Satır"}</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={delCol}>− {en ? "Column" : "Sütun"}</button>
+          <button type="button" className="danger" onMouseDown={(e) => e.preventDefault()} onClick={delTable}><Trash2 size={13} />{en ? "Delete table" : "Tabloyu sil"}</button>
+        </div>
+      )}
+      {img && (
+        <div className="rn-ctx" data-testid="rn-img-bar">
+          <ImagePlus size={14} /><span>{en ? "Picture" : "Görsel"}</span>
+          {[["25%", en ? "Small" : "Küçük"], ["50%", en ? "Medium" : "Orta"], ["75%", en ? "Large" : "Büyük"], ["100%", en ? "Full width" : "Tam genişlik"]].map(([w, label]) => (
+            <button key={w} type="button" className={img.style.width === w ? "on" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => sizeImg(w)}>{label}</button>
+          ))}
+          <button type="button" className="danger" onMouseDown={(e) => e.preventDefault()} onClick={dropImg}><Trash2 size={13} />{en ? "Remove" : "Kaldır"}</button>
+        </div>
+      )}
+      {imgBusy && <div className="rn-ctx">{en ? "Adding picture…" : "Görsel ekleniyor…"}</div>}
+      <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ""; void insertImages(files); }} />
       <div
         ref={ref}
         className="rn-area note-body"
@@ -218,10 +343,23 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
         data-testid="rn-area"
         spellCheck={false}
         onInput={emit}
-        onMouseUp={keepSelection}
-        onKeyUp={keepSelection}
+        onMouseUp={() => { keepSelection(); trackCell(); }}
+        onKeyUp={() => { keepSelection(); trackCell(); }}
+        onDragOver={(e) => { if (Array.from(e.dataTransfer.items || []).some((i) => i.type.startsWith("image/"))) { e.preventDefault(); e.stopPropagation(); } }}
+        onDrop={(e) => {
+          const files = imageFiles(e.dataTransfer.items);
+          if (!files.length) return;
+          e.preventDefault();
+          e.stopPropagation();
+          // Put the picture where it was dropped.
+          const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+          const r = doc.caretRangeFromPoint?.(e.clientX, e.clientY);
+          if (r && ref.current?.contains(r.startContainer)) { const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r); saved.current = r.cloneRange(); }
+          void insertImages(files);
+        }}
         onClick={(e) => {
           const target = e.target as HTMLElement;
+          setImg(target.tagName === "IMG" ? (target as HTMLImageElement) : null);
           // Checklist: a click on the box (left edge of the line) ticks / unticks it.
           const li = target.closest("li");
           if (li && li.parentElement?.getAttribute("data-check") === "1") {
@@ -238,10 +376,14 @@ export function RichNote({ docKey, html, en, placeholder, onChange }: Props) {
           }
         }}
         onPaste={(e) => {
-          // Screenshots go to the note's image area (handled by the parent); text is pasted as plain text.
-          if (Array.from(e.clipboardData.items || []).some((i) => i.type.startsWith("image/"))) return;
+          // v1.2.60: a screenshot is pasted INTO the text where the cursor is (OneNote-like).
+          const files = imageFiles(e.clipboardData.items);
+          if (files.length) { e.preventDefault(); e.stopPropagation(); keepSelection(); void insertImages(files); return; }
           e.preventDefault();
-          document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+          // Formatted text (from Word, a web page …) keeps bold / lists / tables, but only through the same safe filter.
+          const rich = e.clipboardData.getData("text/html");
+          if (rich) document.execCommand("insertHTML", false, sanitizeNoteHtml(rich.replace(/<!--[\s\S]*?-->/g, "")));
+          else document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
           emit();
         }}
       />

@@ -16,7 +16,7 @@ export function middleware(request: NextRequest) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://icons.duckduckgo.com https://www.google.com https://*.gstatic.com",
     "font-src 'self'",
-    `connect-src 'self' https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org https://*.googleapis.com https://accounts.google.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com wss://*.firebaseio.com${dev ? " ws: wss: http://127.0.0.1:* http://localhost:*" : ""}`,
+    `connect-src 'self' https://api.pwnedpasswords.com https://photon.komoot.io https://nominatim.openstreetmap.org https://openlibrary.org https://covers.openlibrary.org https://archive.org https://*.archive.org https://*.googleapis.com https://accounts.google.com https://*.firebaseio.com https://*.firebaseapp.com https://firestore.googleapis.com wss://*.firebaseio.com${dev ? " ws: wss: http://127.0.0.1:* http://localhost:*" : ""}`,
     "worker-src 'self'",
     "manifest-src 'self'",
     "frame-src 'self' https://your-team-firebase-project.firebaseapp.com https://accounts.google.com https://*.google.com https://*.firebaseapp.com",

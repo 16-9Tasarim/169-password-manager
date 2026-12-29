@@ -1,24 +1,16 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { Copy, ImagePlus, Loader2, Pin, Plus, Search, StickyNote, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Copy, ImagePlus, Loader2, Pencil, Plus, Search, Star, StickyNote, Trash2, X } from "lucide-react";
 import { emptyEntry, type OpenItem } from "@/client/types";
 import { compressNoteImage, imageFilesFrom, NOTE_IMAGES_MAX_TOTAL, noteImagesSize, parseNoteImages, serializeNoteImages } from "@/client/noteImages";
 import { readableNote } from "@/client/rtfText";
 import { textToHtml } from "@/client/noteHtml";
 import { RichNote } from "@/ui/RichNote";
+import { BooksPane } from "@/ui/BooksView";
+import { FavStar, isFav, noteRows } from "@/ui/noteShared";
 import { useVault } from "@/ui/state";
 import { AccountTag, scopeAccounts } from "@/ui/accountScope";
-
-function noteItems(accounts: ReturnType<typeof useVault>["accounts"]) {
-  return accounts.flatMap((account) =>
-    account.locked
-      ? []
-      : account.items
-          .filter((item) => !item.deletedAt && item.data.kind === "memo" && item.data.template !== "wifi" && item.data.template !== "calendar")
-          .map((item) => ({ item, accountId: account.accountId })),
-  );
-}
 
 // v1.2.16: when the note was first saved and last changed.
 function NoteDates({ created, updated, en }: { created?: string | null; updated?: string | null; en: boolean }) {
@@ -33,33 +25,90 @@ function NoteDates({ created, updated, en }: { created?: string | null; updated?
   );
 }
 
-export function NotesView() {
+function shortDate(iso: string | undefined, en: boolean) {
+  const t = Date.parse(iso || "");
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString(en ? "en-GB" : "tr-TR", { day: "numeric", month: "short" }) : "";
+}
+
+/** A title box that grows with the text, so a long title is never cut. */
+function TitleBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea ref={ref} rows={1} className="note-title-box" data-testid="note-title" value={value} placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value.replace(/\n/g, " "))} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+  );
+}
+
+type Props = { labelFor: (key: string) => string; hidden: Set<string> };
+
+export function NotesView(props: Props) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const [tab, setTab] = useState<"notes" | "books">(() => {
+    try { return window.localStorage.getItem("pm169.notesTab") === "books" ? "books" : "notes"; } catch { return "notes"; }
+  });
+  const scoped = scopeAccounts(v.accounts, v.active);
+  const noteCount = noteRows(scoped, false).length;
+  const bookCount = noteRows(scoped, true).length;
+  const pick = (t: "notes" | "books") => { setTab(t); try { window.localStorage.setItem("pm169.notesTab", t); } catch { /* ignore */ } };
+  return (
+    <div className="notes-shell">
+      <div className="notes-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === "notes"} className={tab === "notes" ? "on" : ""} data-testid="notes-tab-notes" onClick={() => pick("notes")}>
+          <StickyNote size={17} />{en ? "Notes" : "Notlar"}<span className="notes-tab-n">{noteCount}</span>
+        </button>
+        <button role="tab" aria-selected={tab === "books"} className={tab === "books" ? "on" : ""} data-testid="notes-tab-books" onClick={() => pick("books")}>
+          <BookOpen size={17} />{en ? "Books" : "Kitaplar"}<span className="notes-tab-n">{bookCount}</span>
+        </button>
+      </div>
+      {tab === "notes" ? <NotesPane {...props} /> : <BooksPane />}
+    </div>
+  );
+}
+
+function NotesPane({ labelFor, hidden }: Props) {
   const v = useVault();
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<string>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [draftHtml, setDraftHtml] = useState("");
   const [draftTag, setDraftTag] = useState("");
+  const [dirty, setDirty] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const [imgBusy, setImgBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const en = v.settings.lang === "en";
+  const all = useMemo(() => noteRows(scopeAccounts(v.accounts, v.active), false), [v.accounts, v.active]);
+  const tags = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const { item } of all) for (const t of String(item.data.fields.tags || "").split(",").map((x) => x.trim()).filter(Boolean)) map.set(t, (map.get(t) || 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "tr")).slice(0, 10);
+  }, [all]);
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    // v1.2.22: only the selected account's notes («Tüm hesaplar» shows all, each with its account label).
-    return noteItems(scopeAccounts(v.accounts, v.active))
+    const q = query.trim().toLocaleLowerCase("tr");
+    return all
       .filter(({ item }) => {
+        if (filter === "fav" && !isFav(item)) return false;
+        if (filter.startsWith("tag:") && !String(item.data.fields.tags || "").split(",").map((x) => x.trim()).includes(filter.slice(4))) return false;
         if (!q) return true;
-        const hay = `${item.data.name} ${readableNote(item.data.body)} ${item.data.note} ${item.data.fields.tags || ""}`.toLowerCase();
+        const hay = `${item.data.name} ${readableNote(item.data.body)} ${item.data.note} ${item.data.fields.tags || ""}`.toLocaleLowerCase("tr");
         return hay.includes(q);
       })
-      .sort((a, b) => Number(b.item.data.favorite) - Number(a.item.data.favorite) || a.item.data.name.localeCompare(b.item.data.name));
-  }, [v.accounts, v.active, query]);
-  const selected = rows.find((row) => row.item.id === selectedId) || null;
+      .sort((a, b) => Number(isFav(b.item)) - Number(isFav(a.item)) || String(b.item.updatedAt || b.item.data.modifiedAt || "").localeCompare(String(a.item.updatedAt || a.item.data.modifiedAt || "")));
+  }, [all, query, filter]);
+  const selected = all.find((row) => row.item.id === selectedId) || null;
   const active = v.accounts.find((account) => account.accountId === v.active && !account.locked) || v.accounts.find((account) => !account.locked);
+  const favCount = all.filter((r) => isFav(r.item)).length;
 
   function openNew() {
     if (!active) return;
@@ -77,6 +126,9 @@ export function NotesView() {
     setDraftHtml(item.data.fields.noteHtml || textToHtml(plain));
     setDraftTag(item.data.fields.tags || "");
     setImages(parseNoteImages(item.data.fields.noteImages));
+    setDirty(false);
+    // v1.2.61: on a phone the note opens under the list, so bring it into view
+    if (window.innerWidth <= 860) window.setTimeout(() => document.querySelector(".notes-editor")?.scrollIntoView({ block: "start" }), 60);
   }
 
   // v1.2.7: paste (Ctrl+V), drop or pick screenshots; saved immediately so nothing is lost.
@@ -140,40 +192,87 @@ export function NotesView() {
       fields: { ...selected.item.data.fields, tags: draftTag, noteImages: serializeNoteImages(nextImages), noteHtml: draftHtml },
       modifiedAt: new Date().toISOString(),
     }, selected.item);
+    setDirty(false);
   }
+
+  // Ready-made notes (passport, licence …) keep their information in fields: show them here too.
+  const templateFields = selected && selected.item.data.template !== "freeform"
+    ? Object.entries(selected.item.data.fields).filter(([k, val]) => val && !hidden.has(k) && !k.startsWith("book"))
+    : [];
 
   return (
     <div className="notes-layout">
       <section className="notes-list">
-        <div className="toolbar">
-          <div className="brand"><span className="badge-icon personal"><StickyNote size={18} strokeWidth={1.75} /></span><h2 style={{ margin: 0 }}>{v.t("nav.notes")}</h2></div>
-          <button className="primary" onClick={openNew}><Plus />{v.t("notes.new").replace(/^\+\s*/, "")}</button>
+        <div className="notes-list-head">
+          <label className="search"><Search /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={v.t("notes.search")} /></label>
+          <button className="primary" data-testid="note-new" onClick={openNew}><Plus />{en ? "New" : "Yeni"}</button>
         </div>
-        <label className="search"><Search /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={v.t("notes.search")} /></label>
-        {!rows.length && <p className="muted">{v.t("notes.empty")}</p>}
-        {rows.map(({ item, accountId }) => (
-          <button key={item.id} className={`note-row ${selectedId === item.id ? "on" : ""}`} onClick={() => select(item)}>
-            <strong>{item.data.favorite ? "📌 " : ""}{item.data.name}</strong>
-            <span className="muted note-row-preview">{(item.data.fields.tags || readableNote(item.data.body || "")).replace(/\s+/g, " ").slice(0, 90)}</span>
-            {!v.active && <AccountTag account={v.accounts.find((a) => a.accountId === accountId)} compact />}
-          </button>
-        ))}
+        <div className="notes-chips">
+          <button className={`cat-chip ${filter === "all" ? "on" : ""}`} onClick={() => setFilter("all")}>{en ? "All" : "Tümü"}<span className="cat-chip-n">{all.length}</span></button>
+          <button className={`cat-chip ${filter === "fav" ? "on" : ""}`} data-testid="notes-chip-fav" onClick={() => setFilter("fav")}><Star size={13} />{en ? "Favourites" : "Favoriler"}<span className="cat-chip-n">{favCount}</span></button>
+          {tags.map(([t, n]) => (
+            <button key={t} className={`cat-chip ${filter === `tag:${t}` ? "on" : ""}`} onClick={() => setFilter(filter === `tag:${t}` ? "all" : `tag:${t}`)}>#{t}<span className="cat-chip-n">{n}</span></button>
+          ))}
+        </div>
+        <div className="notes-rows">
+          {!rows.length && <p className="muted">{all.length ? (en ? "No note matches." : "Eşleşen not yok.") : v.t("notes.empty")}</p>}
+          {rows.map(({ item, accountId }) => (
+            <div key={item.id} role="button" tabIndex={0} className={`note-row ${selectedId === item.id ? "on" : ""}`} data-testid="note-row"
+              onClick={() => select(item)} onKeyDown={(e) => { if (e.key === "Enter") select(item); }}>
+              <div className="note-row-top">
+                <strong className="note-row-title">{item.data.name}</strong>
+                <FavStar item={item} accountId={accountId} size={15} />
+              </div>
+              <span className="muted note-row-preview">{readableNote(item.data.body || "").replace(/\s+/g, " ").slice(0, 140) || Object.entries(item.data.fields).filter(([k, val]) => val && !hidden.has(k)).slice(0, 3).map(([k, val]) => `${labelFor(k)}: ${val}`).join(" · ").slice(0, 140) || (en ? "Empty note" : "Boş not")}</span>
+              <span className="note-row-meta">
+                <span>{shortDate(item.updatedAt || item.data.modifiedAt, en)}</span>
+                {String(item.data.fields.tags || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 3).map((t) => <span key={t} className="note-tag">#{t}</span>)}
+                {!v.active && <AccountTag account={v.accounts.find((a) => a.accountId === accountId)} compact />}
+              </span>
+            </div>
+          ))}
+        </div>
       </section>
       <section className="notes-editor">
-        {!selected && <p className="muted">{v.t("notes.pick")}</p>}
+        {!selected && (
+          <div className="notes-empty-pane">
+            <StickyNote size={34} />
+            <p>{v.t("notes.pick")}</p>
+            <button className="primary" onClick={openNew}><Plus />{en ? "New note" : "Yeni not"}</button>
+          </div>
+        )}
         {selected && (
           <div
             className={`stack note-drop ${dragOver ? "drag" : ""}`}
             data-testid="note-editor"
+            onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void saveSelected(); } }}
             onPaste={(e) => { const files = imageFilesFrom(e.clipboardData); if (files.length) { e.preventDefault(); void addImages(files); } }}
             onDragOver={(e) => { if (Array.from(e.dataTransfer.items || []).some((i) => i.type.startsWith("image/"))) { e.preventDefault(); setDragOver(true); } }}
             onDragLeave={() => setDragOver(false)}
             onDrop={(e) => { const files = imageFilesFrom(e.dataTransfer); setDragOver(false); if (files.length) { e.preventDefault(); void addImages(files); } }}
           >
-            <input value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} />
-            <input value={draftTag} onChange={(e) => setDraftTag(e.target.value)} placeholder={v.t("notes.tags")} />
-            <RichNote docKey={selected.item.id} html={draftHtml} en={en} placeholder={en ? "Write here — paste screenshots with Ctrl+V" : "Buraya yaz — ekran görüntülerini Ctrl+V ile yapıştır"} onChange={(html, text) => { setDraftHtml(html); setDraftBody(text); }} />
-            <NoteDates created={selected.item.createdAt || selected.item.data.createdAt} updated={selected.item.updatedAt || (selected.item.data as { modifiedAt?: string }).modifiedAt} en={en} />
+            <div className="note-head">
+              <TitleBox value={draftTitle} onChange={(val) => { setDraftTitle(val); setDirty(true); }} placeholder={v.t("notes.untitled")} />
+              <div className="note-head-actions">
+                <FavStar item={selected.item} accountId={selected.accountId} label />
+                <button className="iconbtn" title={v.t("action.copy")} onClick={() => void v.copySecret(draftBody)}><Copy size={17} /></button>
+                <button className="iconbtn danger" title={v.t("action.delete")} onClick={() => { void v.trashItem(selected.item); setSelectedId(null); }}><Trash2 size={17} /></button>
+              </div>
+            </div>
+            <input className="note-tags-input" value={draftTag} onChange={(e) => { setDraftTag(e.target.value); setDirty(true); }} placeholder={en ? "Tags, comma separated (work, home …)" : "Etiketler, virgülle ayır (iş, ev …)"} />
+            {templateFields.length > 0 && (
+              <div className="note-fields" data-testid="note-template-fields">
+                {templateFields.map(([k, val]) => (
+                  <div key={k} className="note-field">
+                    <span className="muted small">{labelFor(k)}</span>
+                    <strong>{val}</strong>
+                    <button className="iconbtn" title={v.t("action.copy")} onClick={() => void v.copySecret(val)}><Copy size={14} /></button>
+                  </div>
+                ))}
+                <button className="ghost small" onClick={() => v.setEditor({ email: selected.accountId, item: selected.item, draft: { ...selected.item.data } })}><Pencil size={14} />{en ? "Edit details" : "Bilgileri düzenle"}</button>
+              </div>
+            )}
+            <RichNote docKey={selected.item.id} html={draftHtml} en={en} placeholder={en ? "Write here — paste or drop pictures right into the text" : "Buraya yaz — görselleri metnin içine yapıştır ya da sürükle bırak"} onError={(text) => v.setToast({ text, tone: "error" })} onChange={(html, text) => { setDraftHtml(html); setDraftBody(text); setDirty(true); }} />
             <div className="note-images" data-testid="note-images">
               {images.map((src, index) => (
                 <figure key={index} className="note-img">
@@ -193,11 +292,10 @@ export function NotesView() {
               </button>
               <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ""; void addImages(files); }} />
             </div>
-            <div className="row">
-              <button className="primary" onClick={() => void saveSelected()}>{v.t("action.save")}</button>
-              <button className="ghost" onClick={() => void v.copySecret(draftBody)}><Copy />{v.t("action.copy")}</button>
-              <button className="ghost" onClick={() => void v.saveItem(selected.accountId, { ...selected.item.data, favorite: !selected.item.data.favorite }, selected.item)}><Pin />{v.t("item.favorite")}</button>
-              <button className="danger" onClick={() => void v.trashItem(selected.item)}><Trash2 />{v.t("action.delete")}</button>
+            <div className="note-foot">
+              <NoteDates created={selected.item.createdAt || selected.item.data.createdAt} updated={selected.item.updatedAt || (selected.item.data as { modifiedAt?: string }).modifiedAt} en={en} />
+              <span className={`note-dirty ${dirty ? "on" : ""}`}>{dirty ? (en ? "Unsaved changes" : "Kaydedilmemiş değişiklik var") : (en ? "Saved" : "Kaydedildi")}</span>
+              <button className="primary" data-testid="note-save" onClick={() => void saveSelected()}>{v.t("action.save")}</button>
             </div>
           </div>
         )}

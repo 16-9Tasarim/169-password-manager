@@ -59,7 +59,7 @@ check("bridge passes vault names and the pick, never records", () => {
     assert.match(content, /account: vaultPick && vaultChosen \? vaultPick\.value : ""/, dir);
     assert.match(read(`extensions/${dir}/background.js`), /account: message\.account \|\| ""/, dir);
     // Firefox keeps the AMO-signed version until the new one is signed there.
-    if (dir !== "firefox") assert.match(read(`extensions/${dir}/manifest.json`), /"version": "1\.2\.58"/, dir);
+    if (dir !== "firefox") assert.match(read(`extensions/${dir}/manifest.json`), /"version": "1\.2\.(58|60|61)"/, dir);
   }
 });
 

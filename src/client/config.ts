@@ -22,7 +22,8 @@ declare global {
       paletteDone?: () => Promise<boolean>;
       paletteFill?: (payload: { username: string; password: string; fields?: string[]; submit?: boolean }) => Promise<{ ok: boolean; error?: string }>;
       setLockedScreen?: (kind: "unlock" | "signin") => Promise<boolean>;
-      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
+      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; clipboardSeconds?: number; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
+      onBridgeSaveNote?: (cb: (payload: { title: string; text: string; url?: string; account?: string }) => void) => void;
       syncBridgeEntries?: (entries: { id: string; name: string; url: string; user: string; pass: string; totp: string }[]) => Promise<boolean>;
       onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string; account?: string }) => void) => void;
       clearClipboardIfMatch?: (expected: string) => Promise<boolean>;
@@ -39,7 +40,8 @@ declare global {
       onLockFromTray?: (cb: () => void) => void;
       onFocusUnlock?: (cb: () => void) => void;
       setLockedScreen?: (kind: "unlock" | "signin") => Promise<boolean>;
-      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
+      setVaultState?: (state: { unlocked: boolean; accountCount: number; lang?: string; clipboardSeconds?: number; vaults?: { id: string; label: string; kind: string; locked: boolean }[] }) => Promise<boolean>;
+      onBridgeSaveNote?: (cb: (payload: { title: string; text: string; url?: string; account?: string }) => void) => void;
       syncBridgeEntries?: (entries: { id: string; name: string; url: string; user: string; pass: string; totp: string }[]) => Promise<boolean>;
       onBridgeSaveCredential?: (cb: (payload: { origin: string; url: string; title: string; username: string; password: string; account?: string }) => void) => void;
       clearClipboardIfMatch?: (expected: string) => Promise<boolean>;
@@ -82,6 +84,14 @@ declare global {
       pinAttemptStatus?: (accountKey: string) => Promise<{ count: number; max: number; remaining: number; lockedOut: boolean }>;
       pinAttemptFail?: (accountKey: string) => Promise<{ count: number; max: number; remaining: number; lockedOut: boolean }>;
       pinAttemptReset?: (accountKey: string) => Promise<{ count: number; max: number; remaining: number; lockedOut: boolean }>;
+      // v1.2.59: Windows passkey manager.
+      onPasskeyOp?: (cb: (msg: { id?: string; step?: string; kind?: string; request?: string; opId?: string }) => void) => void;
+      onPasskeyCancel?: (cb: (msg: { id?: string }) => void) => void;
+      passkeyAnswer?: (id: string, value: Record<string, unknown>) => Promise<boolean>;
+      passkeySync?: (list: { credentialId: string; rpId: string; rpName: string; userHandle: string; userName: string; displayName: string }[]) => Promise<unknown>;
+      passkeyStatus?: () => Promise<{ helper: boolean; supported: boolean; registered: boolean; enabled: boolean }>;
+      passkeyRegister?: () => Promise<{ ok: boolean; error?: string }>;
+      passkeyShow?: () => Promise<boolean>;
     };
   }
 }

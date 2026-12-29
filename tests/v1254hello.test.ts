@@ -36,6 +36,6 @@ ok(() => {
 ok(() => {
   const fn = st.slice(st.indexOf("async function dropStaleBio"), st.indexOf("async function readDesktopBioSecret"));
   assert.ok(/if \(!hasPhoneBio\(\) && !legacyMac\) return;[\s\S]*clearBioWrap\(email\)[\s\S]*phoneBioRemove\(email\)/.test(fn), "stale copy dropped on phones and Mac only");
-  assert.ok(/await dropStaleBio\(email, legacyMac\);\n\s*throw new Error\("biometric_stale"\)/.test(st), "called on the stale path");
+  assert.ok(/await dropStaleBio\(email, legacyMac\);\r?\n\s*throw new Error\("biometric_stale"\)/.test(st), "called on the stale path");
 });
 console.log(`v1.2.54 hello: ${n}/4 passed`);

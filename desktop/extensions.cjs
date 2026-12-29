@@ -13,10 +13,12 @@ const EDGE_STORE_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const CHROMIUM_IDS = [CHROME_ID, CHROME_STORE_ID, EDGE_STORE_ID];
 // v1.2.48: once the Chrome Web Store listing is approved, Chrome / Opera / Brave / Vivaldi install from the store page
 // (Opera offers its «Install Chrome Extensions» step there; no separate Opera add-ons submission, the owner's choice).
-// Turn on only after the store approves 1.2.47+; until then the bundled copy is loaded as before.
-const CHROME_STORE_LIVE = false;
+// v1.2.60: approved and public (chromewebstore.google.com/detail/…/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) → one click from the app.
+const CHROME_STORE_LIVE = true;
 const CHROME_STORE_URL = `https://chromewebstore.google.com/detail/${CHROME_STORE_ID}`;
-const STORE_BROWSERS = ["chrome", "opera", "brave", "vivaldi"];
+// Edge, too, until its own Add-ons listing is approved: Edge installs Chrome Web Store extensions after one
+// «Allow extensions from other stores» click — far simpler than loading a folder in developer mode.
+const STORE_BROWSERS = ["chrome", "opera", "brave", "vivaldi", "edge"];
 const FIREFOX_ID = "password-manager@example.com";
 const FIREFOX_XPI_URL = "https://your-firebase-project.web.app/downloads/169-firefox-extension.xpi";
 

@@ -38,8 +38,33 @@ const desktop = {
   syncBridgeEntries(entries) {
     return ipcRenderer.invoke("pm169:sync-bridge-entries", Array.isArray(entries) ? entries : []);
   },
+  onBridgeSaveNote(cb) {
+    ipcRenderer.on("pm169:bridge-save-note", (_event, payload) => cb(payload));
+  },
   onBridgeSaveCredential(cb) {
     ipcRenderer.on("pm169:bridge-save-credential", (_event, payload) => cb(payload));
+  },
+  // v1.2.59: Windows passkey manager (desktop/passkeyProvider.cjs).
+  onPasskeyOp(cb) {
+    ipcRenderer.on("pm169:passkey-op", (_event, payload) => cb(payload || {}));
+  },
+  onPasskeyCancel(cb) {
+    ipcRenderer.on("pm169:passkey-cancel", (_event, payload) => cb(payload || {}));
+  },
+  passkeyAnswer(id, value) {
+    return ipcRenderer.invoke("pm169:passkey-answer", String(id || ""), value || {});
+  },
+  passkeySync(list) {
+    return ipcRenderer.invoke("pm169:passkey-sync", Array.isArray(list) ? list : []);
+  },
+  passkeyStatus() {
+    return ipcRenderer.invoke("pm169:passkey-status");
+  },
+  passkeyRegister() {
+    return ipcRenderer.invoke("pm169:passkey-register");
+  },
+  passkeyShow() {
+    return ipcRenderer.invoke("pm169:passkey-show");
   },
   writeSecretClipboard(value) {
     return ipcRenderer.invoke("pm169:clipboard-write-secret", String(value || ""));

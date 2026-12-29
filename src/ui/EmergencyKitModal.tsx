@@ -48,7 +48,7 @@ export function EmergencyKitModal({
                 {en ? "Emergency Kit (Crypto v2)" : "Acil Durum Kiti"}
               </h2>
               <p className="muted" style={{ margin: 0, fontSize: 12 }}>
-                {en ? "Zero-Knowledge 128-bit Secret Key & Recovery Code" : "Gizli Anahtarın ve kurtarma kodun — bunları güvenli bir yerde sakla"}
+                {en ? "Your 128-bit Secret Key & Recovery Code" : "Gizli Anahtarın ve kurtarma kodun — bunları güvenli bir yerde sakla"}
               </p>
             </div>
           </div>
@@ -108,7 +108,7 @@ export function EmergencyKitModal({
         <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid var(--line, rgba(255,255,255,0.12))", borderRadius: 10, padding: "12px 14px" }}>
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
             <span className="muted" style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-              {en ? "Zero-Knowledge Recovery Code" : "Sıfır-Bilgi Kurtarma Kodu"}
+              {en ? "Recovery Code" : "Kurtarma Kodu"}
             </span>
             <button type="button" className="ghost" style={{ padding: "4px 8px", fontSize: 12 }} onClick={() => void copyValue(kit.recoveryCode, "rc")}>
               {copiedField === "rc" ? <Check size={13} /> : <Copy size={13} />}

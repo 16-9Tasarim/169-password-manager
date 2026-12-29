@@ -438,6 +438,67 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (Date.now() - waiting.at > 30000 || siteOf(waiting.host) !== siteOf(hostOf(sender.tab.url))) return { ok: false };
       return { ok: true, username: waiting.username, password: waiting.password, oldPassword: waiting.oldPassword };
     }
+    // ---- v1.2.60: Sticky-like window — everything comes from the open desktop app, no sign-in in the extension ----
+    if (message.type === "desktopState") {
+      const tab = await activeTab();
+      const url = tab && tab.url && /^https?:/i.test(tab.url) ? tab.url : "";
+      const status = await checkDesktopStatus();
+      if (!status.running) { await updateActionIcon(false); return { ok: true, running: false, unlocked: false, host: hostOf(url) }; }
+      if (!status.unlocked) { await updateActionIcon(false); return { ok: true, running: true, unlocked: false, host: hostOf(url) }; }
+      const data = url ? await fetchBridge("entries-for-origin", { method: "POST", body: JSON.stringify({ origin: url }) }, 1500) : null;
+      const entries = (data && Array.isArray(data.entries) ? data.entries : []).map((e) => ({ id: e.id, name: e.name, user: e.user, hasPass: Boolean(e.pass), hasTotp: Boolean(e.hasTotp) }));
+      await updateActionIcon(true);
+      await updateBadge(entries.length, true);
+      return { ok: true, running: true, unlocked: true, host: hostOf(url), url, title: (tab && tab.title) || "", entries, vaults: (data && data.vaults) || [], suggest: (data && data.suggest) || "", appVersion: status.appVersion };
+    }
+    if (message.type === "desktopLaunch") {
+      // Running → bring it forward; closed → the native host starts it.
+      const reply = await new Promise((resolve) => {
+        if (!ext.runtime.sendNativeMessage) { resolve(null); return; }
+        try {
+          ext.runtime.sendNativeMessage(NATIVE_HOST_NAME, { action: "launch-app", payload: {} }, (r) => resolve(ext.runtime.lastError ? null : r));
+        } catch { resolve(null); }
+      });
+      if (reply && reply.ok) { startWakePolling(); return { ok: true }; }
+      // An app from before 1.2.60 has no «launch-app»: it answers "not running" — ask to open it by hand.
+      return { ok: false, error: reply && reply.host ? "open_by_hand" : "not_installed" };
+    }
+    if (message.type === "desktopUnlock") {
+      const result = await fetchBridge("wake-unlock", { method: "POST" }, 1200);
+      if (result && !result.unlocked) startWakePolling();
+      return { ok: Boolean(result) };
+    }
+    if (message.type === "desktopSearch") {
+      const result = await fetchBridge("search-entries", { method: "POST", body: JSON.stringify({ q: String(message.q || "").slice(0, 80) }) }, 1500);
+      return { ok: Boolean(result), oldApp: Boolean(result && result.error === "unknown_action"), entries: (result && result.entries) || [] };
+    }
+    if (message.type === "desktopCopy") {
+      const result = await fetchBridge("copy-secret", { method: "POST", body: JSON.stringify({ id: String(message.id || ""), field: String(message.field || "") }) }, 1500);
+      if (result && result.error === "unknown_action") return { ok: false, error: "old_app" };
+      return result ? { ok: Boolean(result.ok), clearsIn: result.clearsIn || 0, error: result.error || "" } : { ok: false, error: "old_app" };
+    }
+    if (message.type === "desktopFill") {
+      // Only a record that belongs to the open site is ever typed into it.
+      const tab = await activeTab();
+      if (!tab || !tab.id || !tab.url) return { ok: false, error: "no_tab" };
+      const data = await fetchBridge("entries-for-origin", { method: "POST", body: JSON.stringify({ origin: tab.url }) }, 1500);
+      const entry = data && Array.isArray(data.entries) ? data.entries.find((e) => e.id === message.id) : null;
+      if (!entry) return { ok: false, error: "not_for_site" };
+      await ensureContent(tab.id);
+      const result = await ext.tabs.sendMessage(tab.id, { type: "fill", username: entry.user || "", password: entry.pass || "", force: true }).catch(() => null);
+      return { ok: Boolean(result && result.ok) };
+    }
+    if (message.type === "desktopSaveLogin") {
+      const tab = await activeTab();
+      const url = String(message.url || (tab && tab.url) || "");
+      const result = await fetchBridge("save-credential", { method: "POST", body: JSON.stringify({ origin: url, url, title: String(message.title || (tab && tab.title) || "").slice(0, 200), username: String(message.username || ""), password: String(message.password || ""), account: String(message.account || "") }) }, 2000);
+      return { ok: Boolean(result && result.ok), locked: Boolean(result && result.locked) };
+    }
+    if (message.type === "desktopSaveNote") {
+      const tab = await activeTab();
+      const result = await fetchBridge("save-note", { method: "POST", body: JSON.stringify({ title: String(message.title || ""), text: String(message.text || ""), url: message.withUrl ? String((tab && tab.url) || "") : "", account: String(message.account || "") }) }, 2000);
+      return result && result.error !== "unknown_action" ? { ok: Boolean(result.ok), locked: Boolean(result.locked) } : { ok: false, error: "old_app" };
+    }
     if (message.type === "getState") return { ok: true, state: await stateForActiveTab() };
     if (message.type === "setServer") {
       const serverUrl = await PM169Vault.setServer(message.serverUrl);

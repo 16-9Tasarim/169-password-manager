@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "169 Password Manager",
-  "version": "1.2.47",
-  "description": "Zero-knowledge autofill for Firefox and Tor Browser.",
+  "version": "1.2.61",
+  "description": "Autofill for 169 Password Manager. Encrypted on your device.",
   "browser_specific_settings": {
     "gecko": {
       "id": "password-manager@example.com",

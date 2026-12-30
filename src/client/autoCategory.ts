@@ -84,6 +84,9 @@ function urlsOf(data: Pick<EntryData, "url" | "logins">) {
 
 /** Suggest one category for a record, or null. Domains win over words; first matching rule wins. */
 const ADULT = ["cam4", "chaturbate", "stripchat", "bongacams", "myfreecams", "livejasmin", "camsoda", "onlyfans", "pornhub", "xvideos", "xhamster", "porn", "xxx", "sex ", "seks", "escort", "fansly"];
+/** v1.2.69: adult sites get a category too, with a discreet name; they still never mix into the other ones. */
+export const ADULT_CATEGORY = "Özel";
+const adultText = (text: string) => { const t = text.replace(/seksen/g, " "); return ADULT.some((a) => t.includes(a)); };
 
 /** v1.2.12: whole words only (a short word inside another word no longer counts). Phrases ("akıllı ev") are matched as written;
  *  a word of 5+ letters may carry a short Turkish suffix ("bankası", "faturası"). */
@@ -111,7 +114,7 @@ function textOf(data: CatData, hosts: string[]) {
 export function isAdultRecord(data: CatData) {
   const hosts = urlsOf(data).map((u) => hostOf(u.toLowerCase()));
   const text = textOf(data, hosts);
-  return ADULT.some((a) => text.includes(a));
+  return adultText(text);
 }
 
 /** v1.2.53: the MOST SPECIFIC address wins over all rules («appstoreconnect.apple.com» beats «apple.com», «copilot.microsoft.com»
@@ -129,8 +132,8 @@ export function matchCategory(data: CatData): { category: string; by: "domain" |
   }
   if (best) return { category: best, by: "domain" };
   const text = textOf(data, hosts);
-  // v1.2.12: adult sites are never put into a category automatically.
-  if (ADULT.some((a) => text.includes(a))) return null;
+  // v1.2.12: a word in an adult page title never puts it into an ordinary category (see fallbackCategory).
+  if (adultText(text)) return null;
   const tokens = text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   for (const rule of AUTO_RULES) {
     if (rule.words.some((w) => wordHit(w.toLocaleLowerCase("tr"), text, tokens))) return { category: rule.category, by: "word" };
@@ -142,14 +145,19 @@ export function suggestCategory(data: CatData): string | null {
   return matchCategory(data)?.category ?? null;
 }
 
+/** Where a record goes when no rule matches: adult sites into their own discreet category, the rest into «Çeşitli». */
+export function fallbackCategory(data: CatData): string {
+  return isAdultRecord(data) ? ADULT_CATEGORY : MISC_CATEGORY;
+}
+
 /** Group suggestions for the bulk tool: category → record ids. Only uncategorized records are considered.
- *  v1.2.53: what fits no rule goes to «Çeşitli» (adult sites stay out). */
+ *  v1.2.53: what fits no rule goes to «Çeşitli»; v1.2.69: adult sites to «Özel». */
 export function groupSuggestions<T extends { id: string; data: CatData }>(rows: T[], misc = true) {
   const groups = new Map<string, T[]>();
   const unknown: T[] = [];
   for (const row of rows) {
     if (row.data.fields?.catBy === "user") continue; // the owner left it uncategorized on purpose
-    const cat = suggestCategory(row.data) || (misc && !isAdultRecord(row.data) ? MISC_CATEGORY : null);
+    const cat = suggestCategory(row.data) || (misc ? fallbackCategory(row.data) : null);
     if (!cat) { unknown.push(row); continue; }
     const list = groups.get(cat) || [];
     list.push(row);

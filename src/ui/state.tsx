@@ -29,6 +29,7 @@ import { createPasskeyHost, personalOpen, windowsCredentialList } from "@/ui/pas
 import { dropPhoneCaught, phoneCaughtLogins, syncPhoneAutofill } from "@/native/phoneAutofill";
 import { hasPhoneBio, markBioAutoAsked, phoneBioRead, phoneBioRemove, phoneBioSave } from "@/native/phoneBio";
 import { biometricAvailable, confirmPlatformBiometric, enrollBiometric, verifyBiometric } from "@/native/bridge";
+import { BM_BY, BM_FIELD } from "@/client/bookmarkCats";
 import { sampleVault } from "@/client/seed";
 import { DEFAULT_SETTINGS, EMPTY_SECRETS, loadSettings, saveSettings, type DeviceSettings, type VaultSecrets } from "@/client/settings";
 import { emptyEntry, normalizeEntry, primaryLogin, sanitizeOpenItem, type Category, type EntryData, type Folder, type OpenItem, type PublicUser, type RemoteItem, type Team } from "@/client/types";
@@ -2699,7 +2700,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   // v1.2.11: give many records categories in one pass (auto-categorize / multi-select).
   // All missing categories are created in ONE saveCategories call (no stale-list overwrite), one refresh at the end.
-  async function bulkAssignCategories(accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void, by: "auto" | "user" = "user") {
+  async function bulkAssignCategories(accountId: string, plan: { name: string; ids: string[] }[], onProgress?: (done: number, total: number) => void, by: "auto" | "user" = "user"): Promise<number> {
     const account = findAccount(accountId);
     if (!account || account.locked) return 0;
     const clean = plan.map((p) => ({ name: p.name.replace(/\s+/g, " ").trim().slice(0, 60), ids: p.ids })).filter((p) => p.name && p.ids.length);
@@ -2710,6 +2711,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       onProgress?.(total, total);
       await refresh(account.accountId);
       return total;
+    }
+    // v1.2.69: bookmarks keep their OWN categories («bmCat»), also when they are picked together with passwords.
+    const bookmarkIds = new Set(account.items.filter((item) => item.data.kind === "bookmark").map((item) => item.id));
+    const bmChanges = clean.flatMap((p) => p.ids.filter((id) => bookmarkIds.has(id)).map((id) => ({ id, fields: { [BM_FIELD]: p.name, [BM_BY]: by } })));
+    if (bmChanges.length) {
+      const sorted = await bulkSetFields(accountId, bmChanges, onProgress);
+      const rest = clean.map((p) => ({ name: p.name, ids: p.ids.filter((id) => !bookmarkIds.has(id)) })).filter((p) => p.ids.length);
+      return sorted + (rest.length ? await bulkAssignCategories(accountId, rest, onProgress, by) : 0);
     }
     const cats = [...account.cats];
     const idOf = new Map<string, string>();

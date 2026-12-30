@@ -1852,6 +1852,19 @@ html[data-theme="light"] .chip-btn.active {
 .cat-suggest { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px dashed rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.07); }
 .cat-suggest > svg { color: var(--accent); }
 .cat-suggest span { flex: 1; }
+/* v1.2.69 — Favoriler / Hızlı Erişim: one collapsible section per record type */
+.cat-hint { width: 100%; font-size: 13px; }
+.type-secs { display: grid; gap: 6px; margin-bottom: 12px; }
+.type-sec { border: 1px solid var(--line); border-radius: 12px; }
+.type-sec.on { border-color: rgba(16, 185, 129, 0.45); }
+.type-sec-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; font-size: 14px; text-align: left; cursor: pointer; border-radius: 12px; }
+.type-sec-head:hover { background: var(--hover); }
+.type-sec-head > svg { flex-shrink: 0; color: var(--muted); }
+.type-sec.on > .type-sec-head > svg:first-child, .type-sec.on > .type-sec-head .cat-chip-n { color: var(--accent); opacity: 1; }
+.type-sec-name { flex: 1; min-width: 0; }
+.type-sec-arrow { transition: transform 0.15s; }
+.type-sec.on .type-sec-arrow { transform: rotate(180deg); }
+.type-sec .cat-chipbar { flex-wrap: wrap; overflow: visible; margin: 0; padding: 4px 12px 12px; }
 .cat-suggest .primary { height: 30px; padding: 0 12px; font-size: 12.5px; }
 .pick-box { display: grid; place-items: center; width: 40px; height: 40px; }
 .pick-box input { width: 18px; height: 18px; accent-color: #10b981; }

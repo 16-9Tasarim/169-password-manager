@@ -1,7 +1,7 @@
 // v1.2.12 — clean record titles: the site's own name first ("Ornek Market"), not the page that was open when it was saved
 // ("Kablosuz Kulaklik X200 ... - Ornek Market", "User Login | ACMEPAY", "Authenticate to Examplesoft").
 
-import { decodeEntities } from "@/client/autoCategory";
+import { decodeEntities, isAdultRecord } from "@/client/autoCategory";
 
 const SEP = /\s+[-–—|•·:»]\s+|\s*[|•·»]\s*/;
 const GENERIC = [
@@ -74,9 +74,21 @@ export function cleanTitle(name: string, url?: string): string | null {
 
 const TLD_TAIL = /\.(com\.tr|net\.tr|org\.tr|gov\.tr|co\.uk|com|net|org|io|co|app|ai|tv|me|dev|tr)$/i;
 
+const PAGE_MAX = 40;
+const SITE_MAX = 30;
+/** Cut at a word end, "…" included in the limit. */
+export function shortenText(text: string, max = PAGE_MAX): string {
+  const chars = [...text];
+  if (chars.length <= max) return text;
+  const cut = chars.slice(0, max - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s\-–—|•·:»,.;]+$/, "")}…`;
+}
+
 /** v1.2.53: a bookmark keeps its page title (it is what was saved) but the site's own name comes first:
  *  "Kablosuz Kulaklık X200 - Ornek Market" → "Ornek Market · Kablosuz Kulaklık X200", "Video - Example.com" → "Example · Video".
- *  A title that is only page clutter ("Login | Ornek") becomes the site's name. Null when it is already fine. */
+ *  A title that is only page clutter ("Login | Ornek") becomes the site's name. Null when it is already fine.
+ *  v1.2.69: a long page title is shortened, and an adult site keeps only the site's name. */
 export function bookmarkTitle(name: string, url?: string): string | null {
   const original = String(name || "").replace(/\s+/g, " ").trim();
   const title = decodeEntities(original).replace(/[\s\-–—|•·:»]+$/, "").trim();
@@ -86,12 +98,15 @@ export function bookmarkTitle(name: string, url?: string): string | null {
   const segs = title.split(SEP).map((s) => s.trim()).filter(Boolean);
   const isBrand = (s: string) => { const ns = norm(stripGeneric(s)); return Boolean(ns) && (ns === nb || ns === `${nb}com` || (ns.length >= 4 && (nb.includes(ns) || ns.includes(nb)))); };
   const hitIdx = segs.findIndex(isBrand);
-  const siteName = hitIdx >= 0 ? stripGeneric(segs[hitIdx]).replace(TLD_TAIL, "") : titleCase(brand);
+  const own = hitIdx >= 0 ? stripGeneric(segs[hitIdx]).replace(TLD_TAIL, "") : "";
+  const siteName = own && own.length <= SITE_MAX ? own : titleCase(brand);
+  if (isAdultRecord({ name: title, url: url || "", logins: [], note: "" })) return siteName !== original ? siteName : null;
   const rest = segs.filter((s, i) => i !== hitIdx && !isGeneric(stripGeneric(s))).map(stripGeneric).filter(Boolean);
-  const next = rest.length ? `${siteName} · ${rest.join(" - ")}` : siteName;
+  const page = rest.join(" - ");
+  const next = page ? `${siteName} · ${shortenText(page)}` : siteName;
   if (!next || next === original) return null;
   // already "Site · …" / "Site - …": leave it
-  if (hitIdx === 0 && segs.length > 1 && original.startsWith(segs[0]) && !TLD_TAIL.test(segs[0])) return title !== original ? title : null;
+  if (hitIdx === 0 && segs.length > 1 && siteName === own && page.length <= PAGE_MAX && original.startsWith(segs[0]) && !TLD_TAIL.test(segs[0])) return title !== original ? title : null;
   return next;
 }
 

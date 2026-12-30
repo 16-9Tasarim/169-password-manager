@@ -77,9 +77,10 @@ import { ExpiryReminderModal } from "@/ui/ExpiryReminderModal";
 import { CategoryModal, CategorySidebarSection, categoryColorHex } from "@/ui/CategorySidebar";
 import { ekipShareInfo, setEkipItemCats } from "@/ekip/bridge";
 import { EKIP_ADMIN_EMAIL, EKIP_OFFICE_EMAILS } from "@/ekip/config";
-import { AUTO_CATEGORY_NAMES, groupSuggestions, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
+import { ADULT_CATEGORY, AUTO_CATEGORY_NAMES, fallbackCategory, groupSuggestions, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
 import { catTree, inGroup, leafOf, parentOf } from "@/client/catTree";
 import { bookmarkTitle, cleanTitle } from "@/client/siteTitle";
+import { NO_PASSWORD_CATS, sectionOf, typeSections } from "@/client/typeSections";
 import { decodeSharePick, encodeSharePick } from "@/ekip/officeShare";
 import { ExtensionsView } from "@/ui/ExtensionsView";
 import { FirstRunWizard } from "@/ui/FirstRunWizard";
@@ -2795,6 +2796,7 @@ function TotpBadge({ secret }: { secret: string }) {
 
 // v1.2.7/1.2.8: chip keys for the category bar (own category, else every Ekip Merkezi category; [] = uncategorized).
 function chipKeysOf(item: OpenItem, cats: { id: string; name: string }[]): string[] {
+  if (isBook(item.data)) { const own = (item.data.fields.bookCat || "").trim(); return own ? [own] : []; }
   const cat = item.data.categoryId ? cats.find((c) => c.id === item.data.categoryId) : null;
   // v1.2.13: a category literally named «Kategorisiz» (Ekip Merkezi has one) counts as uncategorized — no second «Kategorisiz» chip.
   const isNone = (n: string) => /^(kategorisiz|uncategorized)$/i.test(n.trim());
@@ -2839,14 +2841,14 @@ function PickBar({ accountId, picked, all, onPick, onDone }: { accountId: string
 }
 
 // v1.2.11 — on-device auto-categorize: preview by suggested category, untick what is wrong, apply.
-function AutoCategorizeModal({ accountId, onClose }: { accountId: string; onClose: () => void }) {
+function AutoCategorizeModal({ accountId, section, onClose }: { accountId: string; section?: string; onClose: () => void }) {
   const v = useVault();
   const en = v.settings.lang === "en";
   const acc = v.accounts.find((a) => a.accountId === accountId);
   const cats = acc?.cats || [];
   const close = useCallback(() => onClose(), [onClose]);
   useDismissable(close);
-  const rows = useMemo(() => (acc ? acc.items.filter((it) => !it.deletedAt && !["card", "bank", "identity", "bookmark"].includes(it.data.kind) && chipKeysOf(it, cats).length === 0) : []), [acc, cats]);
+  const rows = useMemo(() => (acc ? acc.items.filter((it) => !it.deletedAt && !NO_PASSWORD_CATS.has(sectionOf(it)) && (!section || sectionOf(it) === section) && chipKeysOf(it, cats).length === 0) : []), [acc, cats, section]);
   const plan = useMemo(() => groupSuggestions(rows), [rows]);
   const [off, setOff] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
@@ -3202,6 +3204,13 @@ function BookmarkCatBar({ accountId, rows, chip, setChip }: { accountId: string;
       {titleN > 0 && <button type="button" className="cat-chip auto" data-testid="bm-title" onClick={() => setModal("title")}><Type size={14} />{en ? `Tidy ${titleN} titles` : `${titleN} başlığı düzelt`}</button>}
       {bmFixN > 0 && <button type="button" className="cat-chip auto" data-testid="bm-fix" onClick={() => setModal("fix")}><Wand2 size={14} />{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}<span className="cat-chip-n">{bmFixN}</span></button>}
       <button type="button" className="cat-chip add" data-testid="bm-cat-add" onClick={() => setModal("new")}><Plus size={14} />{en ? "Category" : "Kategori"}</button>
+      {chip === "__none" && autoN > 0 && (
+        <div className="cat-suggest cat-hint" data-testid="bm-hint">
+          <Sparkles size={15} />
+          <span>{en ? `${autoN} bookmarks have a category suggestion.` : `${autoN} yer imi için kategori önerisi var.`}</span>
+          <button type="button" className="primary" onClick={() => setModal("auto")}>{en ? "Show" : "Önerileri gör"}</button>
+        </div>
+      )}
       {subs.length > 0 && (
         <div className="cat-subrow">
           <button type="button" className={chip === bmParent(chip) ? "cat-chip sub on" : "cat-chip sub"} onClick={() => setChip(bmParent(chip))}>{en ? "All in " : "Tümü · "}{bmParent(chip)}</button>
@@ -3351,27 +3360,48 @@ function BookmarkCatModal({ accountId, rows, cats, onClose, onDone }: { accountI
   );
 }
 
+/** Name of a record type, the same words as in the menu on the left. */
+function sectionLabel(id: string, t: ReturnType<typeof useVault>["t"], en: boolean): string {
+  if (id === "book") return en ? "Books" : "Kitaplar";
+  if (id === "document") return t("nav.documents");
+  const nav = VAULT_NAV.find((n) => n.id === id);
+  return nav ? t(nav.key) : kindLabel(id, en);
+}
+function SectionIcon({ id }: { id: string }) {
+  const Icon = id === "book" ? BookOpen : id === "document" ? FileCheck2 : VAULT_NAV.find((n) => n.id === id)?.icon || KeyRound;
+  return <Icon size={16} />;
+}
+
 function VaultList() {
   const v = useVault();
   const baseItems = visibleItems(v);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [chip, setChip] = useState<string>("__all");
   const [bmChip, setBmChip] = useState<string>("__all");
-  const isBm = v.view === "bookmark";
+  // v1.2.69: the open record type in Favoriler / Hızlı Erişim (null = the starred records).
+  const [openSec, setOpenSec] = useState<string | null>(null);
+  const bySections = v.view === "quick" && !v.query.trim();
+  const sec = bySections ? openSec : null;
+  const isBm = v.view === "bookmark" || sec === "bookmark";
   const en = v.settings.lang === "en";
   // v1.2.11: quick results under the search box (best matches of the selected profile; copy / open without leaving the box).
   const [qrOpen, setQrOpen] = useState(false);
   const [qrIndex, setQrIndex] = useState(0);
   const quickResults = useMemo(() => rankQuick(v.query, (v.active ? v.accounts.filter((a) => a.accountId === v.active) : v.accounts).filter((a) => !a.locked).flatMap((a) => a.items)), [v.query, v.accounts, v.active]);
   const allCats = useMemo(() => v.accounts.flatMap((a) => a.cats || []), [v.accounts]);
-  useEffect(() => { setChip("__all"); setBmChip("__all"); }, [v.view, v.active]);
+  useEffect(() => { setChip("__all"); setBmChip("__all"); setOpenSec(null); }, [v.view, v.active]);
   // v1.2.9: in Favoriler / Hızlı Erişim the category chips open the WHOLE category (not only starred ones) —
   // tap «Sosyal Medya» and every Sosyal Medya password of the selected profile is there.
-  const catPool = useMemo(() => {
-    if (v.view !== "quick" || v.query.trim()) return baseItems;
+  const wholePool = useMemo(() => {
+    if (!bySections) return [] as OpenItem[];
     const scope = v.active ? v.accounts.filter((a) => a.accountId === v.active) : v.accounts;
     return scope.flatMap((a) => (a.locked ? [] : a.items)).filter((item) => !item.deletedAt);
-  }, [v.view, v.query, v.active, v.accounts, baseItems]);
+  }, [bySections, v.active, v.accounts]);
+  const sections = useMemo(() => typeSections(wholePool, (id) => sectionLabel(id, v.t, en), en ? "en" : "tr"), [wholePool, en]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v1.2.69: the chips never mix types: one section here, and only password-type records in «Tüm Kayıtlar».
+  const catPool = useMemo(() => (bySections
+    ? (sec ? wholePool.filter((item) => sectionOf(item) === sec) : [])
+    : baseItems.filter((item) => !NO_PASSWORD_CATS.has(sectionOf(item)))), [bySections, sec, wholePool, baseItems]);
   const chips = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of catPool) {
@@ -3409,8 +3439,10 @@ function VaultList() {
   const [dupOpen, setDupOpen] = useState(false);
   useEffect(() => { setPick(null); }, [v.view, v.active]);
   // v1.2.12: category chips only where categories make sense (all records, favorites, web accounts) — not on cards, banks, identities…
-  const showChips = (v.view === "all" || v.view === "quick" || v.view === "web" || v.view === "vault" || v.view === "app" || v.view === "passkey") && (catPool.length > 0 || allCats.length > 0);
-  const items = isBm ? (bmChip === "__all" ? baseItems : baseItems.filter((it) => inBmCat(it.data, bmChip))) : chip === "__all" || !showChips ? baseItems : catPool.filter((item) => (chip === "__none" ? chipKeysOf(item, allCats).length === 0 : chipKeysOf(item, allCats).some((k) => inGroup(k, chip))));
+  const secHasCats = !bySections || (Boolean(sec) && !isBm && (!NO_PASSWORD_CATS.has(sec!) || catPool.some((it) => chipKeysOf(it, allCats).length > 0)));
+  const showChips = (v.view === "all" || v.view === "quick" || v.view === "web" || v.view === "vault" || v.view === "app" || v.view === "passkey") && (catPool.length > 0 || allCats.length > 0) && secHasCats;
+  const shownPool = sec ? catPool : baseItems;
+  const items = isBm ? (bmChip === "__all" ? shownPool : shownPool.filter((it) => inBmCat(it.data, bmChip))) : chip === "__all" || !showChips ? shownPool : catPool.filter((item) => (chip === "__none" ? chipKeysOf(item, allCats).length === 0 : chipKeysOf(item, allCats).some((k) => inGroup(k, chip))));
   // v1.2.13: order — newest first by default, or by name (A-Z); remembered on this device.
   const [sortBy, setSortBy] = useState<"new" | "name">(() => {
     try { return window.localStorage.getItem("pm169.sort") === "name" ? "name" : "new"; } catch { return "new"; }
@@ -3426,7 +3458,7 @@ function VaultList() {
   const groups = useMemo(() => {
     const map = new Map<string, OpenItem[]>();
     for (const item of sortedItems) {
-      const rawKey = isBm && item.data.kind === "bookmark" ? (bmCatOf(item.data) || (en ? "Uncategorized" : "Kategorisiz")) : isBook(item.data) ? "book" : item.data.fields.ekipCats || item.data.fields.importedFolder || (v.settings.groupByType ? (isExpiryReminderEntry(item.data) ? "expiry" : isWifiItem(item) ? "wifi" : item.data.kind) : hostOf(item.data.url) || item.data.kind);
+      const rawKey = isBm && item.data.kind === "bookmark" ? (bmCatOf(item.data) || (en ? "Uncategorized" : "Kategorisiz")) : isBook(item.data) ? "book" : item.data.fields.ekipCats || (item.data.kind === "bookmark" ? "" : item.data.fields.importedFolder) || (v.settings.groupByType ? (isExpiryReminderEntry(item.data) ? "expiry" : isWifiItem(item) ? "wifi" : item.data.kind) : hostOf(item.data.url) || item.data.kind);
       const key = kindLabel(rawKey, en);
       const list = map.get(key) || [];
       list.push(item);
@@ -3439,7 +3471,7 @@ function VaultList() {
   const anchorRef = useRef<string | null>(null);
   const allRows = useMemo(() => v.accounts.flatMap((a) => a.items), [v.accounts]);
   const [rowLimit, setRowLimit] = useState(80);
-  useEffect(() => { setRowLimit(80); }, [v.view, v.query, v.active, sortBy, v.settings.groupByType]);
+  useEffect(() => { setRowLimit(80); }, [v.view, v.query, v.active, sortBy, v.settings.groupByType, sec, chip, bmChip]);
   const shownGroups = useMemo(() => {
     let left = rowLimit;
     const out: [string, OpenItem[]][] = [];
@@ -3464,26 +3496,28 @@ function VaultList() {
   const autoCount = useMemo(() => {
     if (!active) return 0;
     const cats = active.cats || [];
-    const rows = active.items.filter((it) => !it.deletedAt && !["card", "bank", "identity", "bookmark"].includes(it.data.kind) && chipKeysOf(it, cats).length === 0);
+    const rows = active.items.filter((it) => !it.deletedAt && !NO_PASSWORD_CATS.has(sectionOf(it)) && (!sec || sectionOf(it) === sec) && chipKeysOf(it, cats).length === 0);
     return rows.length ? groupSuggestions(rows).groups.reduce((n, [, list]) => n + list.length, 0) : 0;
-  }, [active]);
+  }, [active, sec]);
   // v1.2.53: records the automatic tool put in a category their address does not fit (own categories never listed).
   const [fixOpen, setFixOpen] = useState(false);
   const fixGroups = useMemo(() => {
     if (!active || active.source === "ekip") return [] as [string, { row: OpenItem; from: string }[]][];
     const cats = active.cats || [];
-    const rows = active.items.filter((it) => !it.deletedAt && !["card", "bank", "identity", "bookmark"].includes(it.data.kind) && it.data.categoryId);
+    const rows = active.items.filter((it) => !it.deletedAt && !NO_PASSWORD_CATS.has(sectionOf(it)) && (!sec || sectionOf(it) === sec) && it.data.categoryId);
     return planCategoryFixes(rows, (it) => chipKeysOf(it, cats)[0] || "");
-  }, [active]);
+  }, [active, sec]);
   const fixCount = fixGroups.reduce((n, [, l]) => n + l.length, 0);
   // v1.2.15: «Sık kullandıkların» on Favoriler — records you open / copy most, even if not starred.
-  const frequent = useMemo(() => (v.view === "quick" && !v.query.trim() && active ? topUsed(active.items.filter((it) => !it.deletedAt), 8) : []),
+  const frequent = useMemo(() => (bySections && !sec && active ? topUsed(active.items.filter((it) => !it.deletedAt), 8) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [v.view, v.query, active, selectedId]);
+    [bySections, sec, active, selectedId]);
   const selected = items.find((item) => item.id === selectedId) || frequent.find((item) => item.id === selectedId) || null;
   // v1.2.17: also in Web / Uygulama / Passkey sections, counting only that section's records.
-  const titleKind = v.view === "web" || v.view === "app" || v.view === "passkey" ? v.view : undefined;
+  const titleView = sec || v.view;
+  const titleKind = titleView === "web" || titleView === "app" || titleView === "passkey" ? titleView : undefined;
   const titleFixes = useMemo(() => (active && (v.view === "all" || titleKind) ? active.items.filter((it) => !it.deletedAt && (titleKind ? it.data.kind === titleKind : it.data.kind !== "bookmark") && cleanTitle(it.data.name, it.data.url)).length : 0), [active, v.view, titleKind]);
+  const autoHint = chip === "__none" && autoCount > 0;
   const [titleOpen, setTitleOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
   // Reading saved Wi-Fi passwords works only on Windows (netsh); hidden on a Mac.
@@ -3500,6 +3534,97 @@ function VaultList() {
     }
     v.setEditor({ email: active.accountId, item: null, draft: defaultDraftForView(v.view) });
   }
+  const chipBar = showChips && (
+      <div className="cat-chipbar" data-testid="cat-chipbar" role="tablist">
+        <button type="button" role="tab" aria-selected={chip === "__all"} className={chip === "__all" ? "cat-chip on" : "cat-chip"} data-testid="cat-chip-all" onClick={() => setChip("__all")}>
+          {en ? "All" : "Tümü"}<span className="cat-chip-n">{shownPool.length}</span>
+        </button>
+        {chipTree.map(({ parent, n }) => {
+          const own = allCats.find((c) => c.name.trim() === parent);
+          const on = chip !== "__all" && chip !== "__none" && parentOf(chip) === parent;
+          return (
+            <button key={parent} type="button" role="tab" aria-selected={on} className={on ? "cat-chip on" : "cat-chip"} data-testid="cat-chip" onClick={() => setChip(parent)}
+              onContextMenu={(e) => { if (!own) return; e.preventDefault(); setChipMenu({ cat: own, x: e.clientX, y: e.clientY }); }}
+              title={own ? (en ? "Right-click: edit" : "Sağ tık: düzenle") : undefined}>
+              {own && <span className="cat-dot" style={{ background: categoryColorHex(own.color) }} />}
+              {parent}<span className="cat-chip-n">{n}</span>
+            </button>
+          );
+        })}
+        {chips.none > 0 && (
+          <button type="button" role="tab" aria-selected={chip === "__none"} className={chip === "__none" ? "cat-chip on" : "cat-chip"} data-testid="cat-chip-none" onClick={() => setChip("__none")}>
+            {en ? "Uncategorized" : "Kategorisiz"}<span className="cat-chip-n">{chips.none}</span>
+          </button>
+        )}
+        {active && chips.none > 0 && autoCount > 0 && (
+          <button type="button" className="cat-chip auto icon-only" data-testid="cat-chip-auto" onClick={() => setAutoOpen(true)}
+            title={en ? `Auto-categorize (${autoCount} suggestions)` : `Otomatik kategorile (${autoCount} öneri)`}
+            aria-label={en ? `Auto-categorize, ${autoCount} suggestions` : `Otomatik kategorile, ${autoCount} öneri`}>
+            {/* v1.2.56 (the owner): icon + count only; the words show on hover */}
+            <Sparkles size={14} /><span className="cat-chip-n">{autoCount}</span>
+          </button>
+        )}
+        {active && sec !== "book" && (
+          <button type="button" className="cat-chip add" data-testid="cat-chip-add" onClick={() => setCatModal(true)}>
+            <Plus size={14} />{en ? "Category" : "Kategori"}
+          </button>
+        )}
+        {autoHint && (
+          <div className="cat-suggest cat-hint" data-testid="cat-hint">
+            <Sparkles size={15} />
+            <span>{en ? `${autoCount} records have a category suggestion.` : `${autoCount} kayıt için kategori önerisi var.`}</span>
+            <button type="button" className="primary" onClick={() => setAutoOpen(true)}>{en ? "Show" : "Önerileri gör"}</button>
+          </div>
+        )}
+        {subChips.length > 0 && (
+          <div className="cat-subrow" data-testid="cat-subrow">
+            <button type="button" className={chip === parentOf(chip) ? "cat-chip sub on" : "cat-chip sub"} onClick={() => setChip(parentOf(chip))}>{en ? "All in " : "Tümü · "}{parentOf(chip)}</button>
+            {subChips.map(([name, n]) => (
+              <button key={name} type="button" className={chip === name ? "cat-chip sub on" : "cat-chip sub"} data-testid="cat-subchip" onClick={() => setChip(name)}>
+                {leafOf(name)}<span className="cat-chip-n">{n}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {dupCount > 0 && active && (
+          <button type="button" className="cat-chip auto" data-testid="dup-chip" onClick={() => setDupOpen(true)}>
+            <Copy size={14} />{en ? `${dupCount} duplicates` : `${dupCount} mükerrer`}
+          </button>
+        )}
+        {titleFixes > 0 && active && (
+          <button type="button" className="cat-chip auto" data-testid="title-chip" onClick={() => setTitleOpen(true)}>
+            <Type size={14} />{en ? `Tidy ${titleFixes} titles` : `${titleFixes} başlığı sadeleştir`}
+          </button>
+        )}
+        {titleOpen && active && <TitleCleanModal accountId={active.accountId} only={titleKind} onClose={() => setTitleOpen(false)} />}
+        {dupOpen && active && <DuplicatesModal accountId={active.accountId} onClose={() => setDupOpen(false)} />}
+        {autoOpen && active && <AutoCategorizeModal accountId={active.accountId} section={sec || undefined} onClose={() => setAutoOpen(false)} />}
+        {active && fixCount > 0 && (
+          <button type="button" className="cat-chip auto" data-testid="cat-chip-fix" onClick={() => setFixOpen(true)}>
+            <Wand2 size={14} />{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}<span className="cat-chip-n">{fixCount}</span>
+          </button>
+        )}
+        {fixOpen && active && <CategoryFixModal groups={fixGroups} onClose={() => setFixOpen(false)} onApply={(plan, p) => v.bulkAssignCategories(active.accountId, plan, p, "auto")} />}
+        {catModal && active && <CategoryModal accountId={active.accountId} existing={null} cats={active.cats || []} onClose={() => setCatModal(false)} />}
+        {chipMenu && (() => {
+          const owner = v.accounts.find((a) => (a.cats || []).some((c) => c.id === chipMenu.cat.id));
+          return (
+            <>
+              <div className="row-menu-back" onClick={() => setChipMenu(null)} onContextMenu={(e) => { e.preventDefault(); setChipMenu(null); }} />
+              <div className="row-menu" role="menu" data-testid="chip-menu" style={{ left: Math.min(chipMenu.x, window.innerWidth - 250), top: Math.min(chipMenu.y, window.innerHeight - 140) }}>
+                <div className="row-menu-title">{chipMenu.cat.name}</div>
+                <button type="button" role="menuitem" data-testid="chip-menu-edit" onClick={() => { setCatEdit(chipMenu.cat); setChipMenu(null); }}><Pencil size={15} />{en ? "Edit name & colour" : "Düzenle (ad, renk)"}</button>
+                {owner && <button type="button" role="menuitem" className="danger" onClick={() => { const c = chipMenu.cat; setChipMenu(null); if (chip !== "__all" && parentOf(chip) === c.name) setChip("__all"); void v.deleteCategory(owner.accountId, c.id).then(() => v.setToast({ text: en ? "Category deleted" : "Kategori silindi" })); }}><Trash2 size={15} />{en ? "Delete category" : "Kategoriyi sil"}</button>}
+              </div>
+            </>
+          );
+        })()}
+        {catEdit && (() => {
+          const owner = v.accounts.find((a) => (a.cats || []).some((c) => c.id === catEdit.id));
+          return owner ? <CategoryModal accountId={owner.accountId} existing={catEdit} cats={owner.cats || []} onClose={() => setCatEdit(null)} /> : null;
+        })()}
+      </div>
+    );
   return (
     <div className={`workspace ${selected ? "show-detail" : ""}`}>
       <section className="listpane">
@@ -3547,93 +3672,24 @@ function VaultList() {
             </button>
           </div>
         )}
-        {showChips && (
-          <div className="cat-chipbar" data-testid="cat-chipbar" role="tablist">
-            <button type="button" role="tab" aria-selected={chip === "__all"} className={chip === "__all" ? "cat-chip on" : "cat-chip"} data-testid="cat-chip-all" onClick={() => setChip("__all")}>
-              {v.view === "quick" ? (en ? "Favorites" : "Favoriler") : (en ? "All" : "Tümü")}<span className="cat-chip-n">{baseItems.length}</span>
-            </button>
-            {chipTree.map(({ parent, n }) => {
-              const own = allCats.find((c) => c.name.trim() === parent);
-              const on = chip !== "__all" && chip !== "__none" && parentOf(chip) === parent;
-              return (
-                <button key={parent} type="button" role="tab" aria-selected={on} className={on ? "cat-chip on" : "cat-chip"} data-testid="cat-chip" onClick={() => setChip(parent)}
-                  onContextMenu={(e) => { if (!own) return; e.preventDefault(); setChipMenu({ cat: own, x: e.clientX, y: e.clientY }); }}
-                  title={own ? (en ? "Right-click: edit" : "Sağ tık: düzenle") : undefined}>
-                  {own && <span className="cat-dot" style={{ background: categoryColorHex(own.color) }} />}
-                  {parent}<span className="cat-chip-n">{n}</span>
+        {bySections && sections.length > 0 && (
+          <div className="type-secs" data-testid="type-secs">
+            {sections.map((s) => (
+              <div key={s.id} className={openSec === s.id ? "type-sec on" : "type-sec"}>
+                <button type="button" className="type-sec-head" data-testid={`type-sec-${s.id}`} aria-expanded={openSec === s.id}
+                  onClick={() => { setOpenSec(openSec === s.id ? null : s.id); setChip("__all"); setBmChip("__all"); setPick(null); }}>
+                  <SectionIcon id={s.id} /><span className="type-sec-name">{s.label}</span><span className="cat-chip-n">{s.n}</span><ChevronDown size={16} className="type-sec-arrow" />
                 </button>
-              );
-            })}
-            {chips.none > 0 && (
-              <button type="button" role="tab" aria-selected={chip === "__none"} className={chip === "__none" ? "cat-chip on" : "cat-chip"} data-testid="cat-chip-none" onClick={() => setChip("__none")}>
-                {en ? "Uncategorized" : "Kategorisiz"}<span className="cat-chip-n">{chips.none}</span>
-              </button>
-            )}
-            {active && chips.none > 0 && autoCount > 0 && (
-              <button type="button" className="cat-chip auto icon-only" data-testid="cat-chip-auto" onClick={() => setAutoOpen(true)}
-                title={en ? `Auto-categorize (${autoCount} suggestions)` : `Otomatik kategorile (${autoCount} öneri)`}
-                aria-label={en ? `Auto-categorize, ${autoCount} suggestions` : `Otomatik kategorile, ${autoCount} öneri`}>
-                {/* v1.2.56 (the owner): icon + count only; the words show on hover */}
-                <Sparkles size={14} /><span className="cat-chip-n">{autoCount}</span>
-              </button>
-            )}
-            {active && (
-              <button type="button" className="cat-chip add" data-testid="cat-chip-add" onClick={() => setCatModal(true)}>
-                <Plus size={14} />{en ? "Category" : "Kategori"}
-              </button>
-            )}
-            {subChips.length > 0 && (
-              <div className="cat-subrow" data-testid="cat-subrow">
-                <button type="button" className={chip === parentOf(chip) ? "cat-chip sub on" : "cat-chip sub"} onClick={() => setChip(parentOf(chip))}>{en ? "All in " : "Tümü · "}{parentOf(chip)}</button>
-                {subChips.map(([name, n]) => (
-                  <button key={name} type="button" className={chip === name ? "cat-chip sub on" : "cat-chip sub"} data-testid="cat-subchip" onClick={() => setChip(name)}>
-                    {leafOf(name)}<span className="cat-chip-n">{n}</span>
-                  </button>
-                ))}
+                {openSec === s.id && s.id === "bookmark" && active && <BookmarkCatBar accountId={active.accountId} rows={catPool} chip={bmChip} setChip={setBmChip} />}
+                {openSec === s.id && chipBar}
               </div>
-            )}
-            {dupCount > 0 && active && (
-              <button type="button" className="cat-chip auto" data-testid="dup-chip" onClick={() => setDupOpen(true)}>
-                <Copy size={14} />{en ? `${dupCount} duplicates` : `${dupCount} mükerrer`}
-              </button>
-            )}
-            {titleFixes > 0 && active && (
-              <button type="button" className="cat-chip auto" data-testid="title-chip" onClick={() => setTitleOpen(true)}>
-                <Type size={14} />{en ? `Tidy ${titleFixes} titles` : `${titleFixes} başlığı sadeleştir`}
-              </button>
-            )}
-            {titleOpen && active && <TitleCleanModal accountId={active.accountId} only={titleKind} onClose={() => setTitleOpen(false)} />}
-            {dupOpen && active && <DuplicatesModal accountId={active.accountId} onClose={() => setDupOpen(false)} />}
-            {autoOpen && active && <AutoCategorizeModal accountId={active.accountId} onClose={() => setAutoOpen(false)} />}
-            {active && fixCount > 0 && (
-              <button type="button" className="cat-chip auto" data-testid="cat-chip-fix" onClick={() => setFixOpen(true)}>
-                <Wand2 size={14} />{en ? "Fix wrong categories" : "Yanlış kategorileri düzelt"}<span className="cat-chip-n">{fixCount}</span>
-              </button>
-            )}
-            {fixOpen && active && <CategoryFixModal groups={fixGroups} onClose={() => setFixOpen(false)} onApply={(plan, p) => v.bulkAssignCategories(active.accountId, plan, p, "auto")} />}
-            {catModal && active && <CategoryModal accountId={active.accountId} existing={null} cats={active.cats || []} onClose={() => setCatModal(false)} />}
-            {chipMenu && (() => {
-              const owner = v.accounts.find((a) => (a.cats || []).some((c) => c.id === chipMenu.cat.id));
-              return (
-                <>
-                  <div className="row-menu-back" onClick={() => setChipMenu(null)} onContextMenu={(e) => { e.preventDefault(); setChipMenu(null); }} />
-                  <div className="row-menu" role="menu" data-testid="chip-menu" style={{ left: Math.min(chipMenu.x, window.innerWidth - 250), top: Math.min(chipMenu.y, window.innerHeight - 140) }}>
-                    <div className="row-menu-title">{chipMenu.cat.name}</div>
-                    <button type="button" role="menuitem" data-testid="chip-menu-edit" onClick={() => { setCatEdit(chipMenu.cat); setChipMenu(null); }}><Pencil size={15} />{en ? "Edit name & colour" : "Düzenle (ad, renk)"}</button>
-                    {owner && <button type="button" role="menuitem" className="danger" onClick={() => { const c = chipMenu.cat; setChipMenu(null); if (chip !== "__all" && parentOf(chip) === c.name) setChip("__all"); void v.deleteCategory(owner.accountId, c.id).then(() => v.setToast({ text: en ? "Category deleted" : "Kategori silindi" })); }}><Trash2 size={15} />{en ? "Delete category" : "Kategoriyi sil"}</button>}
-                  </div>
-                </>
-              );
-            })()}
-            {catEdit && (() => {
-              const owner = v.accounts.find((a) => (a.cats || []).some((c) => c.id === catEdit.id));
-              return owner ? <CategoryModal accountId={owner.accountId} existing={catEdit} cats={owner.cats || []} onClose={() => setCatEdit(null)} /> : null;
-            })()}
+            ))}
           </div>
         )}
+        {!bySections && chipBar}
         {v.view === "bookmark" && <BookmarkSyncBar active={active} bookmarks={items} />}
-        {isBm && active && <BookmarkCatBar accountId={active.accountId} rows={baseItems} chip={bmChip} setChip={setBmChip} />}
-        {!items.length && v.view === "quick" && !v.query.trim() ? (
+        {v.view === "bookmark" && active && <BookmarkCatBar accountId={active.accountId} rows={baseItems} chip={bmChip} setChip={setBmChip} />}
+        {!items.length && bySections && !sec ? (
           <div className="empty" data-testid="quick-empty">
             <div className="stack" style={{ alignItems: "center", gap: 10, textAlign: "center", maxWidth: 360 }}>
               <Star size={40} strokeWidth={1.5} style={{ color: "#f5b301" }} />
@@ -3873,6 +3929,15 @@ function RowMeta({ item }: { item: OpenItem }) {
   );
 }
 
+/** The bookmark categories in use, A-Z. */
+function bookmarkCatNames(items: OpenItem[]) {
+  return [...new Set(items.filter((it) => !it.deletedAt && it.data.kind === "bookmark").map((it) => bmCatOf(it.data)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr"));
+}
+/** A bookmark category picked by hand; "" = left uncategorized on purpose. */
+function withBmCat(data: EntryData, cat: string): EntryData {
+  return { ...data, fields: { ...data.fields, [BM_FIELD]: cat || "-", [BM_BY]: "user" } };
+}
+
 function RowCats({ item, ownerId, isEkip, cats }: { item: OpenItem; ownerId: string; isEkip: boolean; cats: { id: string; name: string; color: string }[] }) {
   const v = useVault();
   const en = v.settings.lang === "en";
@@ -3880,8 +3945,12 @@ function RowCats({ item, ownerId, isEkip, cats }: { item: OpenItem; ownerId: str
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState("");
   const boxRef = useRef<HTMLSpanElement>(null);
+  // v1.2.69: a bookmark shows and changes its own category, not a password one.
+  const isBookmark = !isEkip && item.data.kind === "bookmark";
+  const bmNames = useMemo(() => (isBookmark ? bookmarkCatNames(v.accounts.find((a) => a.accountId === ownerId)?.items || []) : []), [isBookmark, v.accounts, ownerId]);
   const current = isEkip
     ? String(item.data.fields.ekipCats || "").split(",").map((x) => x.trim()).filter(Boolean)
+    : isBookmark ? [bmCatOf(item.data)].filter(Boolean)
     : (item.data.categoryId ? cats.filter((c) => c.id === item.data.categoryId).map((c) => c.name) : []);
   useEffect(() => {
     if (!open) return;
@@ -3897,6 +3966,8 @@ function RowCats({ item, ownerId, isEkip, cats }: { item: OpenItem; ownerId: str
     try {
       if (isEkip) {
         await setEkipItemCats(ownerId, item.id, names.slice(0, 8));
+      } else if (isBookmark) {
+        await v.saveItem(ownerId, withBmCat(item.data, names[0] || ""), item);
       } else {
         let list = cats;
         let target = names[0] ? list.find((c) => c.name.toLocaleLowerCase("tr") === names[0].toLocaleLowerCase("tr")) : null;
@@ -3928,7 +3999,7 @@ function RowCats({ item, ownerId, isEkip, cats }: { item: OpenItem; ownerId: str
     else { void apply([name]); setOpen(false); }
   }
 
-  const names = Array.from(new Set([...cats.map((c) => c.name), ...current]));
+  const names = Array.from(new Set([...(isBookmark ? bmNames : cats.map((c) => c.name)), ...current]));
   // v1.2.17: no separate «Düzenle / + Kategori» tag any more (clutter; its click also reached the row) —
   // click the category pill itself to change it. Records without a category show nothing here.
   if (!current.length) return null;
@@ -4283,8 +4354,8 @@ function TitleCleanModal({ accountId, onClose, only }: { accountId: string; onCl
         <ModalCloseBtn onClose={close} testId="title-close" />
         <div className="brand"><span className="badge-icon personal"><Type size={18} /></span><h2>{en ? "Tidy titles" : "Başlıkları sadeleştir"}</h2></div>
         <p className="muted">{en
-          ? "Titles come from the page that was open when the password was saved. The site's own name is suggested instead; edit or untick any, then apply. Addresses do not change."
-          : "Başlıklar, şifre kaydedilirken açık olan sayfadan gelmiş. Yerine sitenin kendi adı öneriliyor; istediğini düzelt ya da işaretini kaldır, sonra uygula. Adresler değişmez."}</p>
+          ? only === "bookmark" ? "The site's name comes first and long page titles are shortened. Edit or untick any, then apply. Addresses do not change." : "Titles come from the page that was open when the password was saved. The site's own name is suggested instead; edit or untick any, then apply. Addresses do not change."
+          : only === "bookmark" ? "Sitenin adı başa alınır, uzun sayfa başlıkları kısaltılır. İstediğini düzelt ya da işaretini kaldır, sonra uygula. Adresler değişmez." : "Başlıklar, şifre kaydedilirken açık olan sayfadan gelmiş. Yerine sitenin kendi adı öneriliyor; istediğini düzelt ya da işaretini kaldır, sonra uygula. Adresler değişmez."}</p>
         <div className="auto-cat-list">
           {rows.map(({ it, next }) => (
             <label key={it.id} className="title-row" data-testid="title-row">
@@ -4708,6 +4779,10 @@ function EditorModal() {
   const ownerCats = ownerAcc?.cats || [];
   // v1.2.7: office vault (Ekip Merkezi) — «Kimler görebilir?» + categories by name in Ekip's personal list.
   const isEkipOwner = ownerAcc?.source === "ekip";
+  // v1.2.69: a bookmark is edited with its own categories, the ones its section shows.
+  const ownBm = !isEkipOwner && draft.kind === "bookmark";
+  const bmOptions = useMemo(() => (ownBm ? [...new Set([...bookmarkCatNames(ownerAcc?.items || []), ...AUTO_CATEGORY_NAMES, ADULT_CATEGORY, bmCatOf(draft)].filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr")) : []), [ownBm, ownerAcc, draft]);
+  const shortName = editor.item && !isEkipOwner && draft.url.trim() ? (draft.kind === "bookmark" ? bookmarkTitle(draft.name, draft.url) : draft.kind === "web" ? cleanTitle(draft.name, draft.url) : null) : null;
   const shareInfo = useMemo(() => (isEkipOwner && ownerAcc ? ekipShareInfo(ownerAcc.user.email, editor.item) : null), [isEkipOwner, ownerAcc, editor.item]);
   const sharePicked = decodeSharePick(draft.fields.ekipShare) ?? (shareInfo ? shareInfo.picks.filter((em) => shareInfo.selected.includes(em)) : []);
   const ekipCatValue = (draft.fields.ekipCats || "").split(",")[0]?.trim() || "";
@@ -4830,6 +4905,13 @@ function EditorModal() {
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
           </label>
+          {shortName && (
+            <div className="field form-full cat-suggest" data-testid="editor-title-suggest">
+              <Type size={15} />
+              <span>{en ? "Shorter name:" : "Kısa isim önerisi:"} <strong>{shortName}</strong></span>
+              <button type="button" className="primary" data-testid="editor-title-accept" onClick={() => setDraft({ ...draft, name: shortName })}>{en ? "Use" : "Kullan"}</button>
+            </div>
+          )}
 
           {(draft.kind === "web" || draft.kind === "bookmark" || draft.kind === "passkey") && (
             <label className="field form-full">
@@ -5007,8 +5089,10 @@ function EditorModal() {
             </label>
           )}
 
-          {!editor.item && !(isEkipOwner ? ekipCatValue : draft.categoryId) && (() => {
-            const sug = suggestCategory(draft);
+          {!(isEkipOwner ? ekipCatValue : ownBm ? bmCatOf(draft) : draft.categoryId) && (() => {
+            // v1.2.69: also while editing a record that has no category, and for sites no rule knows.
+            if (NO_PASSWORD_CATS.has(sectionOf({ data: draft })) && !ownBm) return null;
+            const sug = suggestCategory(draft) || (editor.item && draft.url.trim() ? fallbackCategory(draft) : null);
             if (!sug) return null;
             return (
               <div className="field form-full cat-suggest" data-testid="editor-cat-suggest">
@@ -5016,6 +5100,7 @@ function EditorModal() {
                 <span>{en ? "Suggested category:" : "Önerilen kategori:"} <strong>{sug}</strong></span>
                 <button type="button" className="primary" data-testid="editor-cat-accept" onClick={() => {
                   if (isEkipOwner) { setDraft({ ...draft, fields: { ...draft.fields, ekipCats: sug } }); return; }
+                  if (ownBm) { setDraft(withBmCat(draft, sug)); return; }
                   const found = ownerCats.find((c) => c.name.toLocaleLowerCase("tr") === sug.toLocaleLowerCase("tr"));
                   if (found) { setDraft({ ...draft, categoryId: found.id }); return; }
                   const cat = { id: crypto.randomUUID(), name: sug, color: "emerald" } as Category;
@@ -5028,13 +5113,13 @@ function EditorModal() {
             {en ? "Category" : "Kategori"}
             <select
               data-testid="editor-category-select"
-              value={isEkipOwner ? ekipCatValue : draft.categoryId || ""}
-              onChange={(e) => isEkipOwner
+              value={isEkipOwner ? ekipCatValue : ownBm ? bmCatOf(draft) : draft.categoryId || ""}
+              onChange={(e) => ownBm ? setDraft(withBmCat(draft, e.target.value)) : isEkipOwner
                 ? setDraft({ ...draft, fields: { ...draft.fields, ekipCats: e.target.value } })
                 : setDraft({ ...draft, categoryId: e.target.value || null })}
             >
               <option value="">{en ? "Uncategorized" : "Kategorisiz"}</option>
-              {ownerCats.map((cat) => (
+              {ownBm ? bmOptions.map((name) => <option key={name} value={name}>{name}</option>) : ownerCats.map((cat) => (
                 <option key={cat.id} value={isEkipOwner ? cat.name : cat.id}>{cat.name}</option>
               ))}
             </select>

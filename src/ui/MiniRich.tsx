@@ -6,9 +6,9 @@ import { useEffect, useRef } from "react";
 import { Bold, Italic, Underline } from "lucide-react";
 import { htmlToText, sanitizeNoteHtml } from "@/client/noteHtml";
 
-type Props = { docKey: string; html: string; placeholder: string; en: boolean; onChange: (html: string, text: string) => void; onBlur?: () => void; autoFocus?: boolean; minHeight?: number; testId?: string };
+type Props = { docKey: string; html: string; placeholder: string; en: boolean; onChange: (html: string, text: string) => void; onBlur?: () => void; autoFocus?: boolean; minHeight?: number; testId?: string; fill?: boolean; hint?: string };
 
-export function MiniRich({ docKey, html, placeholder, en, onChange, onBlur, autoFocus, minHeight = 64, testId }: Props) {
+export function MiniRich({ docKey, html, placeholder, en, onChange, onBlur, autoFocus, minHeight = 64, testId, fill, hint }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef("");
   // Load the stored text when the note changes (not on every keystroke, so the cursor never jumps).
@@ -49,11 +49,12 @@ export function MiniRich({ docKey, html, placeholder, en, onChange, onBlur, auto
     <button type="button" className="mini-rich-btn" aria-label={label} title={label} onMouseDown={(e) => e.preventDefault()} onClick={() => cmd(name)}><Icon size={15} /></button>
   );
   return (
-    <div className="mini-rich">
+    <div className={`mini-rich ${fill ? "fill" : ""}`}>
       <div className="mini-rich-bar">
         {btn("bold", Bold, en ? "Bold (Ctrl+B)" : "Kalın (Ctrl+B)")}
         {btn("underline", Underline, en ? "Underline (Ctrl+U)" : "Altı çizili (Ctrl+U)")}
         {btn("italic", Italic, en ? "Italic (Ctrl+I)" : "İtalik (Ctrl+I)")}
+        {hint && <span className="mini-rich-hint muted">{hint}</span>}
       </div>
       <div ref={ref} className="mini-rich-area" contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={placeholder}
         data-placeholder={placeholder} data-testid={testId} style={{ minHeight }}

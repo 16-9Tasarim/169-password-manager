@@ -1,19 +1,19 @@
 {
-  "version": "1.2.66",
-  "webBuildId": "v1.2.66-20261229T125615Z",
-  "releaseDate": "2026-12-29",
-  "notesTr": "Sol menüde Kayıt türleri altında Notlar'ın hemen altında «Kitaplar» satırı (kitap sayısıyla, dokununca doğrudan kitaplar açılır). Yeni kayıt penceresinde «Kitap» seçeneği: kitap adını yazıp seçince kitap penceresi açılır, kapak ve yazar kendiliğinden gelir. Kayıt, kitap, takvim, belge, hatırlatma ve kategori pencerelerinde en üstte hep görünen «Geri» ve × düğmesi: kapatınca yazdıkların kaydedilir, yalnız «Vazgeç» kaydetmeden kapatır. Telefonda bu pencereler tam ekran açılır. Notlar telefonda kendi sayfasında açılır ve çıkınca kaydedilir. Android geri tuşu açık pencereyi kaydedip kapatır. Vivaldi tarayıcısı desteği; internetsizken yanlış ana şifrede doğru uyarı; çok kayıtlı kategori silme hızlandı.",
-  "notesEn": "The side menu now shows «Books» right under Notes in the record types (with its count; tap to open your books). The add window now has a Book choice: type the title, pick it and the book window opens with cover and author filled in. Entry, book, calendar, document, reminder and category windows now have a Back and × button that always stays at the top: closing saves what you typed, and only Cancel closes without saving. On the phone these windows open full screen. Notes open on their own page on the phone and are saved when you leave. Android's back button saves and closes the open window. Vivaldi browser support; the right message for a wrong master password without internet; deleting a category with many records is much faster.",
+  "version": "1.2.68",
+  "webBuildId": "v1.2.68-20261230T174741Z",
+  "releaseDate": "2026-12-30",
+  "notesTr": "Favoriler ekranında kayıtlar artık türüne göre bölümlere ayrılıyor; bölüme dokununca açılır, yeniden dokununca kapanır. Yer imleri için kategori ve kısa isim önerileri geldi. Kitaplar telefonda ve dar pencerede yenilendi: notlar tam ekran yazılıyor ve kendiliğinden kaydediliyor. Şifre sıfırlama sayfasında Android telefonlar için «Uygulamaya dön» düğmesi var.",
+  "notesEn": "Favourites now groups records by type; tap a section to open it and tap again to close it. Bookmarks get category and short-name suggestions. Books is redesigned for phones and narrow windows: notes are written full screen and save themselves. The password reset page has a “Back to the app” button on Android phones.",
   "windowsX64": {
     "url": "https://your-firebase-project.web.app/updates/169-Password-Manager-Setup.zip",
-    "sha256": "a662b89c94dc1677820407dcfb5766bb9c13bebff9a3e1e69229e43b01c89afb",
-    "size": 204233571
+    "sha256": "6f06e2c62e79b01dc7ff27feac382797a62cfa1eedb98bbe3021276df8885b1b",
+    "size": 204250531
   },
   "macArm64Zip": {
-    "version": "1.2.64",
-    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.64/169-Password-Manager-mac-arm64.zip",
-    "sha256": "1aa68ab680040d987d10d2ef0f8ab7c8884be75b3e9b8cb78f66c072b429e0ce",
-    "size": 121541619,
-    "dmgSha256": "a17e546a4b484a9ea32b4fd0fa5b277d759e637d0550e5327c5837d7a0e88c50"
+    "version": "1.2.66",
+    "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.66/169-Password-Manager-mac-arm64.zip",
+    "sha256": "af1219823eca3c8e2471631bc9682ae9787d8a3bba21b3ff47fa56c608afaf28",
+    "size": 121447518,
+    "dmgSha256": "0c7e8e4ec867f8f9e7e8cead408429c8ce79c0e7ad80e423246bc8658bb697aa"
   }
 }

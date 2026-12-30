@@ -1,7 +1,7 @@
 // v1.2.64: Android's own back button. The app has no page history, so the button used to leave the app even when a
 // window was open. It now presses the close / back button of whatever is on top (add / edit windows save on that).
 const CLOSERS = ".modal-close-btn, [data-back], .mobile-back, .wizard-back";
-const LAYERS = ".modal-back, .book-page, .notes-editor.open";
+const LAYERS = ".modal-back, .book-page, .note-writer, .notes-editor.open";
 
 function layerOf(el: Element): number {
   const box = el.closest(LAYERS);

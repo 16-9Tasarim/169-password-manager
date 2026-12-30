@@ -1,6 +1,6 @@
 // v1.2.17: bookmarks have their OWN categories (field «bmCat»), separate from password categories.
 // Imported browser folders become the starting category; auto-sort reuses the on-device rules.
-import { isAdultRecord, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
+import { fallbackCategory, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "@/client/autoCategory";
 import type { EntryData } from "@/client/types";
 
 export const BM_FIELD = "bmCat";
@@ -11,6 +11,8 @@ const ROOTS = new Set([
   "bookmarks bar", "bookmarks toolbar", "bookmarks menu", "other bookmarks", "mobile bookmarks", "favorites bar", "favourites bar", "favorites", "favourites",
   "yer işaretleri çubuğu", "yer imleri çubuğu", "diğer yer işaretleri", "diğer yer imleri", "mobil yer işaretleri", "sık kullanılanlar çubuğu", "sık kullanılanlar",
   "169 password manager", "imported", "içe aktarılanlar", "menu", "toolbar", "unfiled",
+  // v1.2.69: the names desktop/bookmarks.cjs gives Chromium's own roots; they hid every bookmark in them from the auto-sort.
+  "synced", "other",
 ]);
 
 /** «Yer işaretleri çubuğu / İş / Bankalar» → «İş › Bankalar». */
@@ -53,13 +55,12 @@ export function inBmCat(data: Pick<EntryData, "fields">, cat: string) {
 export const BM_BY = "bmCatBy";
 
 /** Suggestions for uncategorized bookmarks, grouped by category (largest first).
- *  v1.2.53: what fits no rule goes to «Çeşitli» (adult sites stay out); a bookmark left uncategorized on purpose («-») is skipped. */
+ *  v1.2.53: what fits no rule goes to «Çeşitli» (v1.2.69: adult sites to «Özel»); a bookmark left uncategorized on purpose («-») is skipped. */
 export function bmSuggestions<T extends { id: string; data: Pick<EntryData, "name" | "url" | "logins" | "note" | "fields"> }>(rows: T[]) {
   const groups = new Map<string, T[]>();
   for (const r of rows) {
     if (bmCatOf(r.data) || (r.data.fields?.[BM_FIELD] || "").trim() === "-" || r.data.fields?.[BM_BY] === "user") continue;
-    const s = suggestCategory(r.data) || (isAdultRecord(r.data) ? null : MISC_CATEGORY);
-    if (!s) continue;
+    const s = suggestCategory(r.data) || fallbackCategory(r.data);
     const list = groups.get(s) || [];
     list.push(r);
     groups.set(s, list);

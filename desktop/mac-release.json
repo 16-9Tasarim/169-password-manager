@@ -1,7 +1,7 @@
 {
-  "version": "1.2.66",
-  "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.66/169-Password-Manager-mac-arm64.zip",
-  "sha256": "af1219823eca3c8e2471631bc9682ae9787d8a3bba21b3ff47fa56c608afaf28",
-  "size": 121447518,
-  "dmgSha256": "0c7e8e4ec867f8f9e7e8cead408429c8ce79c0e7ad80e423246bc8658bb697aa"
+  "version": "1.2.68",
+  "url": "https://github.com/your-org/your-releases-repo/releases/download/v1.2.68/169-Password-Manager-mac-arm64.zip",
+  "sha256": "25ca4c6cdabca99c390f192688664968118b61c317af68c89965e4164a530052",
+  "size": 121409491,
+  "dmgSha256": "7028bc00b0afcb5457b436eaec12f86c94396a8407a44e2580d406f909f368ea"
 }

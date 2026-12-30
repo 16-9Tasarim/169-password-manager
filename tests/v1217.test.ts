@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { exportIcs, importIcsFull } from "../src/client/calendar";
 import { bmCatOf, bmCounts, bmSuggestions, folderToCat, inBmCat } from "../src/client/bookmarkCats";
+import { NO_PASSWORD_CATS } from "../src/client/typeSections";
 import { generateInviteCode, inviteId, inviteMessage, looksLikeInviteCode, normalizeInviteCode } from "../src/client/inviteCode";
 
 let passed = 0;
@@ -69,7 +70,7 @@ async function main() {
   assert.ok(inBmCat({ fields: { bmCat: "İş › Bankalar" } } as never, "İş"));
   assert.ok(bmSuggestions(rows).every(([, list]) => list.every((r) => r.id !== "1")), "already categorized bookmarks are not re-suggested");
   const appSrc = fs.readFileSync("src/ui/App.tsx", "utf8");
-  assert.ok(appSrc.includes('["card", "bank", "identity", "bookmark"].includes(it.data.kind)'), "password auto-categorize skips bookmarks");
+  assert.ok(appSrc.includes("!NO_PASSWORD_CATS.has(sectionOf(it))") && NO_PASSWORD_CATS.has("bookmark"), "password auto-categorize skips bookmarks");
   assert.ok(appSrc.includes("<BookmarkCatBar") && appSrc.includes('only="bookmark"'));
   passed++;
 

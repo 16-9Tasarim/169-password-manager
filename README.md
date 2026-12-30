@@ -6,7 +6,7 @@ It was designed and built by **Onaltıyadokuz Stüdyo (16:9 Studio)** for its ow
 
 > 🇹🇷 Türkçe özet: [aşağıda](#türkçe-özet).
 
-**Current version: 1.2.66** (December 2026).
+**Current version: 1.2.68** (December 2026).
 
 ---
 
@@ -52,6 +52,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Recent changes
 
+- **1.2.68:** Favourites grouped by record type in sections that open and close, category and short-name suggestions for bookmarks, and a new Books screen for phones and narrow windows with full-screen notes that save themselves.
+- **1.2.67:** the correct master password is no longer refused after a reset or after it was changed on another device.
 - **1.2.66:** a Book option in the Add window, and Books listed separately under Notes in the side menu, each with its own count.
 - **1.2.64:** Back and close buttons that save in every editor window; full-screen editors on phones.
 - **1.2.62:** tap a book cover to open its full page (wide review box, page-numbered notes), author and category fill in from the title, bold / underline / italic in book notes, add a whole category to Favourites, and page-note saves that wait for each other so no text is lost.

@@ -24,8 +24,8 @@ await ok("rules: the key copy opens only 1–25 h after a server-stamped request
 
 await ok("app: reset waits for the gate before reading the key copy; flag instead of the key elsewhere", () => {
   const fin = state.slice(state.indexOf("async function finishEmailReset"), state.indexOf("async function resetGate"));
-  assert.ok(fin.indexOf("await resetGate(normalized)") > -1 && fin.indexOf("await resetGate(normalized)") < fin.indexOf("readEmailRecovery(normalized)"));
-  assert.ok(/cancelResetRequest\(normalized\)/.test(fin), "a finished reset closes the request");
+  assert.ok(fin.indexOf("await resetGate(normalized)") > -1 && fin.indexOf("await resetGate(normalized)") < fin.indexOf("completeReset(normalized, next)"));
+  assert.ok(/cancelResetRequest\(email\)/.test(fin), "a finished reset closes the request");
   const ensure = state.slice(state.indexOf("async function ensureEmailRecovery"), state.indexOf("async function openWithPassword"));
   assert.ok(ensure.includes("readEmailRecoveryOn(email)") && !ensure.includes("readEmailRecovery(email)"));
   assert.ok(!read("src/ui/CryptoV2SecurityCard.tsx").includes("readEmailRecovery(email)"));

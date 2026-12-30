@@ -1,7 +1,7 @@
 // v1.2.53: categorization for every site — the most specific address wins, «Çeşitli» for the rest,
 // «Yanlış kategorileri düzelt», hand-picked categories are never changed, bookmark titles put the site's name first.
 import assert from "node:assert/strict";
-import { groupSuggestions, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "../src/client/autoCategory";
+import { ADULT_CATEGORY, groupSuggestions, MISC_CATEGORY, planCategoryFixes, suggestCategory } from "../src/client/autoCategory";
 import { bmFixes, bmSuggestions } from "../src/client/bookmarkCats";
 import { bookmarkTitle, cleanTitle } from "../src/client/siteTitle";
 
@@ -42,7 +42,7 @@ ok(() => {
   assert.equal(s("Agoda", "agoda.com"), "Seyahat / Ulaşım");
   assert.equal(s("e-Okul", "https://e-okul.meb.gov.tr"), "Resmî İşler");
 });
-// 4) «Çeşitli»: nothing left uncategorized, adult sites and owner's «leave it» choice stay out
+// 4) «Çeşitli»: nothing left uncategorized; adult sites get their own category (v1.2.69); the owner's «leave it» choice stays out
 ok(() => {
   const rows: Row[] = [
     { id: "a", data: { name: "Bilinmeyen Site", url: "https://zzqx-unknown.example", logins: [], note: "", fields: {} } },
@@ -51,9 +51,10 @@ ok(() => {
     { id: "d", data: { name: "Bıraktım", url: "https://other-unknown.example", logins: [], note: "", fields: { catBy: "user" } } },
   ];
   const plan = groupSuggestions(rows);
-  assert.deepEqual(plan.groups.map(([c]) => c), ["Alışveriş", MISC_CATEGORY]);
-  assert.deepEqual(plan.groups[1][1].map((r) => r.id), ["a"]);
-  assert.deepEqual(plan.unknown.map((r) => r.id), ["c"]);
+  assert.deepEqual(plan.groups.map(([c]) => c), ["Alışveriş", ADULT_CATEGORY, MISC_CATEGORY]);
+  assert.deepEqual(plan.groups[1][1].map((r) => r.id), ["c"]);
+  assert.deepEqual(plan.groups[2][1].map((r) => r.id), ["a"]);
+  assert.deepEqual(plan.unknown, []);
 });
 // 5) «Yanlış kategorileri düzelt»: only automatic categories, never a hand-picked one or the owner's own category
 ok(() => {

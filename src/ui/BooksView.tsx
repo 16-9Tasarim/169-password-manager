@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { htmlToText, textToHtml } from "@/client/noteHtml";
 import { MiniRich, RichView } from "./MiniRich";
+import { NoteWriter, useTouchLayout } from "./NoteWriter";
 import { ArrowLeft, BookOpen, BookMarked, Check, Globe, ImageOff, ImagePlus, Loader2, Pencil, Plus, RefreshCw, Search, Settings2, Star, Trash2 } from "lucide-react";
 import { emptyEntry, type EntryData, type OpenItem } from "@/client/types";
 import { compressNoteImage } from "@/client/noteImages";
@@ -80,7 +81,8 @@ export function BooksPane() {
   const [status, setStatus] = useState<"all" | BookStatus>("all");
   const [editing, setEditing] = useState<{ item: OpenItem | null; accountId: string; name?: string } | null>(null);
   const [catsOpen, setCatsOpen] = useState(false);
-  const [reading, setReading] = useState<{ id: string; accountId: string } | null>(null);
+  const [reading, setReading] = useState<{ id: string; accountId: string; write?: boolean } | null>(null);
+  const touch = useTouchLayout();
   // v1.2.62: a book tapped in Favourites / search opens here.
   useEffect(() => {
     const open = () => {
@@ -209,7 +211,7 @@ export function BooksPane() {
               </span>
               {item.data.fields.bookCat && <span className="book-card-cat">{item.data.fields.bookCat}</span>}
               {!v.active && <AccountTag account={v.accounts.find((a) => a.accountId === owner)} compact />}
-              <BookCardNote item={item} accountId={owner} />
+              <BookCardNote item={item} accountId={owner} onWrite={touch ? () => setReading({ id: item.id, accountId: owner, write: true }) : undefined} />
               {(() => { const n = parsePageNotes(item.data.fields.bookPages).length; return (
                 <span className={`book-card-pages ${n ? "" : "is-empty"}`} data-testid="book-card-pages"><BookMarked size={13} />{n ? (en ? `${n} page notes` : `${n} sayfa notu`) : (en ? "Add a page note" : "Sayfa notu ekle")}</span>
               ); })()}
@@ -217,7 +219,7 @@ export function BooksPane() {
           );
         })}
       </div>
-      {reading && (() => { const row = all.find((r) => r.item.id === reading.id); return row ? <BookPage item={row.item} accountId={row.accountId} onEdit={(item) => setEditing({ item, accountId: row.accountId })} onClose={() => setReading(null)} /> : null; })()}
+      {reading && (() => { const row = all.find((r) => r.item.id === reading.id); return row ? <BookPage key={row.item.id} item={row.item} accountId={row.accountId} startWriting={reading.write} onEdit={(item) => setEditing({ item, accountId: row.accountId })} onClose={() => setReading(null)} /> : null; })()}
       {editing && <BookEditor item={editing.item} initialName={editing.name} accountId={editing.accountId} cats={cats} onAddCat={(c) => { if (!cats.some((x) => x.toLocaleLowerCase("tr") === c.toLocaleLowerCase("tr"))) saveOwnCats([...ownCats, c]); }} onClose={() => setEditing(null)} />}
       {catsOpen && <BookCatsModal cats={cats} counts={counts} books={all} onSave={saveOwnCats} onClose={() => setCatsOpen(false)} />}
     </div>
@@ -225,7 +227,7 @@ export function BooksPane() {
 }
 
 /** v1.2.62: own notes / review right under the book card — tap to write, saved when you leave the box. */
-function BookCardNote({ item, accountId }: { item: OpenItem; accountId: string }) {
+function BookCardNote({ item, accountId, onWrite }: { item: OpenItem; accountId: string; onWrite?: () => void }) {
   const v = useVault();
   const en = v.settings.lang === "en";
   const [editing, setEditing] = useState(false);
@@ -261,15 +263,69 @@ function BookCardNote({ item, accountId }: { item: OpenItem; accountId: string }
   const body = (item.data.body || "").trim();
   return (
     <button type="button" className={`book-card-note ${body ? "" : "is-empty"}`} data-testid="book-card-note" disabled={saving}
-      onClick={(e) => { e.stopPropagation(); setEditing(true); }} onKeyDown={stop}>
+      onClick={(e) => { e.stopPropagation(); if (onWrite) onWrite(); else setEditing(true); }} onKeyDown={stop}>
       {saving ? <Loader2 className="spin" size={13} /> : <Pencil size={13} />}
       {body ? <RichView className="book-card-note-text" html={html} /> : <span>{en ? "Add a note or review" : "Not / yorum yaz"}</span>}
     </button>
   );
 }
 
+type PageNotesProps = { value: string; onChange: (raw: string) => void; book: string; onToReview?: (html: string) => void };
+
+function PageNotesEditor(props: PageNotesProps) {
+  return useTouchLayout() ? <PageNotesTouch {...props} /> : <PageNotesWide {...props} />;
+}
+
+/** v1.2.68: phone and tablet — notes are read as full-width cards; a tap opens the full-screen writing page. */
+function PageNotesTouch({ value, onChange, book, onToReview, bare }: PageNotesProps & { bare?: boolean }) {
+  const v = useVault();
+  const en = v.settings.lang === "en";
+  const list = useMemo(() => parsePageNotes(value), [value]);
+  const [open, setOpen] = useState<{ id: string; isNew: boolean; page: string; html: string; at: string } | null>(null);
+  const [ask, setAsk] = useState(0);
+  const start = () => { setAsk((n) => n + 1); setOpen({ id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, isNew: true, page: "", html: "", at: new Date().toISOString() }); };
+  const show = (n: PageNote) => setOpen({ id: n.id, isNew: false, page: String(n.page), html: noteHtml(n), at: n.at });
+  function live(html: string, text: string, page: number) {
+    if (!open) return;
+    const old = list.find((x) => x.id === open.id);
+    const p = page || old?.page || 0;
+    if (!p || (!old && !text.trim())) return;
+    onChange(JSON.stringify([...list.filter((x) => x.id !== open.id), { id: open.id, page: p, text, html, at: open.at }]));
+  }
+  const shut = () => { onChange(serializePageNotes(list)); setOpen(null); }; // an emptied note goes away on close
+  return (
+    <div className="page-notes touch" data-testid="page-notes">
+      {!bare && <span className="page-notes-title"><BookMarked size={14} />{en ? "Page notes" : "Sayfa notları"}{list.length > 0 && <em>{list.length}</em>}</span>}
+      {list.length === 0 && <p className="page-notes-empty muted">{en ? "No page notes yet. Keep the lines you like together with their page number." : "Henüz sayfa notu yok. Sevdiğin cümleleri sayfa numarasıyla burada tut."}</p>}
+      {list.length > 0 && (
+        <ol className="page-note-cards">
+          {list.map((n) => (
+            <li key={n.id}>
+              <button type="button" className="page-note-card" data-testid="page-note" onClick={() => show(n)}>
+                <span className="page-note-no">{en ? `Page ${n.page}` : `Sayfa ${n.page}`}<Pencil size={14} /></span>
+                <RichView className="page-note-body" html={noteHtml(n)} />
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <button type="button" className="primary page-note-new" data-testid="page-note-new" onClick={start}><Plus size={18} />{en ? "Write a page note" : "Sayfa notu yaz"}</button>
+      {open && (
+        <NoteWriter key={`${open.id}-${ask}`} docKey={`writer-${open.id}`} heading={en ? "Page note" : "Sayfa notu"} book={book} en={en} html={open.html} page={open.page}
+          placeholder={en ? "What did you note on this page?" : "Bu sayfada ne not aldın?"} onLive={live}
+          onDelete={open.isNew ? undefined : () => { onChange(serializePageNotes(list.filter((x) => x.id !== open.id))); setOpen(null); }}
+          onNoPage={onToReview ? (html) => { onToReview(html); setOpen(null); } : undefined} onClose={shut} />
+      )}
+    </div>
+  );
+}
+
+function noteHtml(n: PageNote): string {
+  return n.html && htmlToText(n.html).trim() === n.text.trim() ? n.html : textToHtml(n.text);
+}
+
 /** v1.2.62: notes tied to a page number, always listed in page order. */
-function PageNotesEditor({ value, onChange }: { value: string; onChange: (raw: string) => void }) {
+function PageNotesWide({ value, onChange }: PageNotesProps) {
   const v = useVault();
   const en = v.settings.lang === "en";
   const list = useMemo(() => parsePageNotes(value), [value]);
@@ -311,7 +367,7 @@ function PageNotesEditor({ value, onChange }: { value: string; onChange: (raw: s
                   onChange={(e) => { const p = cleanPage(e.target.value); if (p) write(list.map((x) => (x.id === n.id ? { ...x, page: p } : x))); }} />
               </label>
               <div className="page-note-rich">
-                <MiniRich docKey={n.id} html={n.html && htmlToText(n.html).trim() === n.text.trim() ? n.html : textToHtml(n.text)} en={en} placeholder={en ? "Note" : "Not"}
+                <MiniRich docKey={n.id} html={noteHtml(n)} en={en} placeholder={en ? "Note" : "Not"}
                   onChange={(h, t) => onChange(JSON.stringify(list.map((x) => (x.id === n.id ? { ...x, text: t, html: h } : x))))}
                   onBlur={() => write(list)} />
               </div>
@@ -326,13 +382,16 @@ function PageNotesEditor({ value, onChange }: { value: string; onChange: (raw: s
 
 /** v1.2.62: tap a cover → the whole book on one scrolling page: cover and details on top, then your own notes and review
  *  in a wide box and the page notes in page order. Changes save themselves (a moment after you stop typing, and on close). */
-function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accountId: string; onEdit: (item: OpenItem) => void; onClose: () => void }) {
+function BookPage({ item, accountId, startWriting, onEdit, onClose }: { item: OpenItem; accountId: string; startWriting?: boolean; onEdit: (item: OpenItem) => void; onClose: () => void }) {
   const v = useVault();
   const en = v.settings.lang === "en";
   const d = item.data;
   const [review, setReview] = useState(() => reviewHtml(d));
   const [pages, setPages] = useState(d.fields.bookPages || "");
   const [state, setState] = useState<"" | "saving" | "saved">("");
+  const touch = useTouchLayout();
+  const [tab, setTab] = useState<"pages" | "review" | "about">(startWriting ? "review" : "pages");
+  const [writing, setWriting] = useState(Boolean(startWriting));
   const latest = useRef({ item, review, pages });
   // Keep in step with changes made elsewhere (the edit window, another device) unless you are typing something unsaved here.
   const seen = useRef({ body: reviewHtml(d), pages: d.fields.bookPages || "" });
@@ -394,6 +453,61 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
     });
   }
   const st = BOOK_STATUS.find((x) => x.id === bookStatus(d)) || BOOK_STATUS[0];
+  const toReview = (html: string) => setReview((r) => (r ? `${r}<br><br>${html}` : html));
+  const statusRow = (
+    <div className="seg">
+      {BOOK_STATUS.map((x) => <button key={x.id} type="button" className={st.id === x.id ? "on" : ""} onClick={() => void quick({ bookStatus: x.id })}>{en ? x.en : x.tr}</button>)}
+    </div>
+  );
+  if (touch) {
+    const count = parsePageNotes(pages).filter((n) => n.text.trim()).length;
+    const shown = tab === "about" && !d.fields.bookDesc ? "pages" : tab;
+    const tabBtn = (id: typeof tab, label: string, n = 0) => (
+      <button type="button" role="tab" aria-selected={shown === id} className={shown === id ? "on" : ""} data-testid={`book-tab-${id}`} onClick={() => setTab(id)}>{label}{n > 0 && <em>{n}</em>}</button>
+    );
+    return createPortal(
+      <div className="book-page touch" role="dialog" aria-modal="true" aria-label={d.name} data-testid="book-page">
+        <div className="book-page-bar">
+          <button type="button" className="ghost" data-back="" data-testid="book-page-back" onClick={close}><ArrowLeft size={18} />{en ? "Books" : "Kitaplar"}</button>
+          <span className="book-page-state muted">{state === "saving" ? (en ? "Saving…" : "Kaydediliyor…") : state === "saved" ? (en ? "Saved" : "Kaydedildi") : ""}</span>
+          <FavStar item={item} accountId={accountId} size={19} />
+          <button type="button" className="ghost" data-testid="book-page-edit" onClick={() => void flush().then(() => onEdit(latest.current.item))}><Pencil size={16} />{en ? "Edit" : "Düzenle"}</button>
+        </div>
+        <div className="book-touch-body">
+          <header className="book-touch-hero">
+            <div className="book-touch-cover"><BookCover data={d} size="lg" /></div>
+            <div className="book-touch-info">
+              <h1>{d.name}</h1>
+              {d.fields.bookAuthor && <p className="book-page-author">{d.fields.bookAuthor}{d.fields.bookYear ? ` · ${d.fields.bookYear}` : ""}</p>}
+              {d.fields.bookCat && <span className="book-card-cat">{d.fields.bookCat}</span>}
+              <Stars value={bookRating(d)} onChange={(n) => void quick({ bookRating: String(n) })} />
+            </div>
+          </header>
+          {statusRow}
+          <div className="book-tabs" role="tablist">
+            {tabBtn("pages", en ? "Page notes" : "Sayfa notları", count)}
+            {tabBtn("review", en ? "My review" : "Yorumum")}
+            {d.fields.bookDesc && tabBtn("about", en ? "About" : "Hakkında")}
+          </div>
+          {shown === "pages" && <PageNotesTouch bare value={pages} onChange={setPages} book={d.name} onToReview={(h) => { toReview(h); setTab("review"); }} />}
+          {shown === "review" && (
+            <div className="page-notes touch">
+              {htmlToText(review).trim()
+                ? <button type="button" className="page-note-card" data-testid="book-review-card" onClick={() => setWriting(true)}><RichView className="page-note-body" html={review} /></button>
+                : <p className="page-notes-empty muted">{en ? "What did you think of the book? Only you can see this." : "Kitap hakkında ne düşündün? Bunu yalnız sen görürsün."}</p>}
+              <button type="button" className="primary page-note-new" data-testid="book-review-write" onClick={() => setWriting(true)}><Pencil size={17} />{htmlToText(review).trim() ? (en ? "Continue writing" : "Yazmaya devam et") : (en ? "Write a review" : "Yorum yaz")}</button>
+            </div>
+          )}
+          {shown === "about" && <p className="book-page-desc">{d.fields.bookDesc}</p>}
+        </div>
+        {writing && (
+          <NoteWriter docKey={`review-${item.id}`} heading={en ? "My notes and review" : "Notlarım ve yorumum"} book={d.name} en={en} html={review}
+            placeholder={en ? "Write as much as you like…" : "İstediğin kadar yaz…"} onLive={(h) => setReview(h)} onClose={() => { void flush(); setWriting(false); }} />
+        )}
+      </div>,
+      document.body,
+    );
+  }
   return createPortal(
     <div className="book-page" role="dialog" aria-modal="true" aria-label={d.name} data-testid="book-page">
       <div className="book-page-bar">
@@ -408,9 +522,7 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
           <div className="book-page-info">
             <h1>{d.name}</h1>
             {d.fields.bookAuthor && <p className="book-page-author">{d.fields.bookAuthor}{d.fields.bookYear ? ` · ${d.fields.bookYear}` : ""}</p>}
-            <div className="seg">
-              {BOOK_STATUS.map((x) => <button key={x.id} type="button" className={st.id === x.id ? "on" : ""} onClick={() => void quick({ bookStatus: x.id })}>{en ? x.en : x.tr}</button>)}
-            </div>
+            {statusRow}
             <Stars value={bookRating(d)} onChange={(n) => void quick({ bookRating: String(n) })} />
             {d.fields.bookCat && <span className="book-card-cat">{d.fields.bookCat}</span>}
           </div>
@@ -424,7 +536,7 @@ function BookPage({ item, accountId, onEdit, onClose }: { item: OpenItem; accoun
           </div>
         </section>
         <section className="book-page-sec">
-          <PageNotesEditor value={pages} onChange={setPages} />
+          <PageNotesEditor value={pages} onChange={setPages} book={d.name} onToReview={toReview} />
         </section>
       </div>
     </div>,
@@ -602,7 +714,7 @@ function BookEditor({ item, initialName, accountId, cats, onAddCat, onClose }: {
                 onChange={(h, t) => setDraft((d) => ({ ...d, body: t, fields: { ...d.fields, bookReviewHtml: h } }))}
                 placeholder={en ? "Write anything: what you thought, quotes… Only you can see this." : "İstediğini yaz: ne düşündün, sevdiğin cümleler… Bunu yalnız sen görürsün."} />
             </div>
-            <PageNotesEditor value={f.bookPages || ""} onChange={(raw) => setField("bookPages", raw)} />
+            <PageNotesEditor value={f.bookPages || ""} onChange={(raw) => setField("bookPages", raw)} book={draft.name} />
             <label className="field"><span>{en ? "Description" : "Açıklama"}</span>
               <textarea rows={3} data-testid="book-desc" value={f.bookDesc || ""} onChange={(e) => setField("bookDesc", e.target.value)} placeholder={en ? "What is the book about?" : "Kitap ne anlatıyor?"} />
             </label>

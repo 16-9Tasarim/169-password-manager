@@ -84,7 +84,7 @@ check("Book notes have bold / underline / italic and keep only safe formatting",
   assert.match(mini, /sanitizeNoteHtml\(el\.innerHTML\)/);
   assert.match(mini, /getData\("text\/plain"\)/, "paste is plain text");
   const books = read("src/ui/BooksView.tsx");
-  assert.equal((books.match(/<MiniRich /g) || []).length, 5, "card note, book page, editor, new page note, page note rows");
+  assert.equal((books.match(/<MiniRich /g) || []).length, 5, "card note, book page, editor, new page note, page note rows (phones write in NoteWriter)");
   assert.match(books, /htmlToText\(html\)\.trim\(\) === body\.trim\(\)/, "falls back to plain text if it was edited elsewhere");
   const list = parsePageNotes(JSON.stringify([{ id: "a", page: 3, text: "Berlin", html: "<b>Berlin</b>" }]));
   assert.equal(list[0].html, "<b>Berlin</b>");
